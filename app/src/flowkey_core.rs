@@ -793,6 +793,7 @@ pub mod media {
     use windows::Media::Control::{GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status};
     use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK};
 
+    const MAX_THUMBNAIL: u32 = 8 * 1024 * 1024;
     const WINDOWS_TO_UNIX_100NS: i64 = 116_444_736_000_000_000;
 
     fn now_ms() -> i64 {
@@ -830,6 +831,17 @@ pub mod media {
             "durationMs": duration,
             "updatedAtMs": now_ms(),
         }))
+    }
+
+    pub fn thumbnail() -> Option<Vec<u8>> {
+        let session = Manager::RequestAsync().ok()?.get().ok()?.GetCurrentSession().ok()?;
+        let stream = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?.Thumbnail().ok()?.OpenReadAsync().ok()?.get().ok()?;
+        let size = u32::try_from(stream.Size().ok()?).ok().filter(|size| *size <= MAX_THUMBNAIL)?;
+        let reader = windows::Storage::Streams::DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
+        let read = reader.LoadAsync(size).ok()?.get().ok()?;
+        let mut bytes = vec![0; read as usize];
+        reader.ReadBytes(&mut bytes).ok()?;
+        Some(bytes)
     }
 
     fn press(vk: VIRTUAL_KEY) {

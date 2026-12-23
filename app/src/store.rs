@@ -1,3 +1,4 @@
+use crate::widgets::Widget;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -64,6 +65,9 @@ pub struct Settings {
     pub theme_dark_id: String,
     pub theme_light_id: String,
     pub commands: HashMap<String, CommandPrefs>,
+    pub show_widgets: bool,
+    pub widgets: Vec<Widget>,
+    pub weather_city: String,
 }
 
 pub const DEFAULT_HOTKEYS: [(&str, &str); 2] = [("screenshots/region", "PrintScreen"), ("screenshots/window", "Alt+PrintScreen")];
@@ -90,6 +94,9 @@ impl Default for Settings {
             theme_dark_id: "bundled-raycast-dark".into(),
             theme_light_id: "bundled-raycast-light".into(),
             commands: HashMap::new(),
+            show_widgets: true,
+            widgets: Widget::ALL.to_vec(),
+            weather_city: String::new(),
         }
     }
 }
@@ -249,6 +256,7 @@ mod tests {
         let mut settings = store.settings();
         settings.commands.insert("applications/a".into(), CommandPrefs { alias: "a".into(), hotkey: "Ctrl+Alt+A".into(), disabled: true });
         settings.escape_key_behavior = EscapeKeyBehavior::CloseAndPopToRoot;
+        settings.widgets = vec![Widget::Weather, Widget::Music];
         store.set_settings(settings.clone()).unwrap();
         assert_eq!(Store::load(dir.path().to_path_buf()).settings(), settings);
     }

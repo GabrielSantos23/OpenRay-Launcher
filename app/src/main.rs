@@ -57,6 +57,7 @@ mod search;
 #[allow(dead_code, unused_imports)]
 mod store;
 mod theme;
+mod widgets;
 
 #[allow(dead_code, unused_imports)]
 mod run;

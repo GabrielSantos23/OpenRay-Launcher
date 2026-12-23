@@ -446,6 +446,8 @@ pub enum Toast {
 
 pub enum Request {
     OpenSettings,
+    ManageWidgets,
+    ToggleWidgets,
     OpenNotes { create: bool },
     Quit,
     SetFavorites(Vec<String>),

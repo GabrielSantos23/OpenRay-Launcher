@@ -24,9 +24,10 @@ fn CARD() -> Color32 {
 fn SEPARATOR() -> Color32 {
     theme::fg(6)
 }
-const PAGES: [(&str, &str, &str, &[&str]); 5] = [
+const PAGES: [(&str, &str, &str, &[&str]); 6] = [
     ("general", "General", "settings", &["open at login", "system tray", "hotkey", "start menu"]),
     ("launcher", "Launcher", "rocket", &["show openray on", "screen", "monitor"]),
+    ("widgets", "Widgets", "layout-grid", &["music", "clock", "weather", "claude", "codex"]),
     ("shortcuts", "Shortcuts", "command", &["alias", "hotkey", "commands"]),
     ("keyboard", "Keyboard", "keyboard", &["escape key", "esc"]),
     ("extensions", "Extensions", "puzzle", &["install", "flowkey", "package", "uninstall"]),
@@ -81,6 +82,8 @@ pub struct SettingsWindow {
     flowkey_text: HashMap<String, String>,
     flowkey_status: Option<(String, bool)>,
     ask: Option<Ask>,
+    managing_widgets: bool,
+    weather_city: Option<String>,
 }
 
 impl SettingsWindow {
@@ -105,7 +108,14 @@ impl SettingsWindow {
             flowkey_text: HashMap::new(),
             flowkey_status: None,
             ask: None,
+            managing_widgets: false,
+            weather_city: None,
         }
+    }
+
+    pub fn manage_widgets(&mut self) {
+        self.navigate("widgets".into());
+        self.managing_widgets = true;
     }
 
     fn navigate(&mut self, page: String) {
@@ -368,7 +378,7 @@ impl Launcher {
         ui.painter().rect_filled(full, 0.0, theme::BG());
         if self.dropdown.as_ref().is_some_and(|d| d.slot >= SLOT) {
             self.dropdown_keys(ui);
-        } else if w.recording.is_none() && w.conflict.is_none() && w.ask.is_none() && ui.input(|i| i.key_pressed(Key::Escape)) && self.settings.escape_key_closes_window {
+        } else if w.recording.is_none() && w.conflict.is_none() && w.ask.is_none() && !w.managing_widgets && ui.input(|i| i.key_pressed(Key::Escape)) && self.settings.escape_key_closes_window {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         self.record_hotkey(ui, w);
@@ -408,6 +418,7 @@ impl Launcher {
                 "general" => self.general_page(ui, w, left, width, &mut y),
                 "launcher" => self.launcher_page(ui, left, width, &mut y),
                 "keyboard" => self.keyboard_page(ui, left, width, &mut y),
+                "widgets" => self.widgets_page(ui, w, left, width, &mut y),
                 "extensions" => flowkey_install_page(ui, w, left, width, &mut y),
                 "shortcuts" => {
                     let term = w.command_filter.trim().to_lowercase();
@@ -433,6 +444,7 @@ impl Launcher {
         });
         self.conflict_ui(ui, w, full);
         ask_ui(ui, w, full);
+        self.widgets_ui(ui, w, full);
     }
 
     fn page_title(&self, w: &SettingsWindow) -> String {
@@ -451,7 +463,7 @@ impl Launcher {
         let matches = |title: &str, keywords: &[&str]| q.is_empty() || std::iter::once(title).chain(keywords.iter().copied()).any(|t| t.to_lowercase().contains(&q));
         let mut links: Vec<(String, String, Icon)> = PAGES.iter().filter(|p| matches(p.1, p.3)).map(|p| (p.0.to_owned(), p.1.to_owned(), Icon::Tile(p.2, Tone::Slate))).collect();
         let first_extension = links.len();
-        links.extend(w.extensions.iter().filter(|e| matches(&e.title, &[])).map(|e| (format!("extension:{}", e.id), e.title.clone(), e.icon.clone())));
+        links.extend(w.extensions.iter().filter(|e| e.id != "widgets" && matches(&e.title, &[])).map(|e| (format!("extension:{}", e.id), e.title.clone(), e.icon.clone())));
         let list = Rect::from_min_max(pos2(rect.left(), field.bottom() + 16.0), rect.max);
         let mut list_ui = ui.new_child(UiBuilder::new().max_rect(list));
         let mut picked = None;
@@ -607,6 +619,122 @@ impl Launcher {
                 _ => ShowOn::MouseScreen,
             };
             self.save_settings();
+        }
+    }
+
+    fn widgets_page(&mut self, ui: &mut Ui, w: &mut SettingsWindow, left: f32, width: f32, y: &mut f32) {
+        let mut toggled = false;
+        card(ui, y, left, width, |ui, c| {
+            let row = c.row(ui, "Show Widgets", Some("Display widgets in the launcher. Turning this off keeps your widgets and layout saved."), 40.0);
+            toggled = switch(ui, row.right() - 12.0, row.center().y, self.settings.show_widgets, "Show Widgets");
+        });
+        let mut city_row = Rect::NOTHING;
+        card(ui, y, left, width, |ui, c| {
+            let row = c.row(ui, "Manage Widgets", Some("Add, remove and reorder widgets."), 120.0);
+            w.managing_widgets |= text_button(ui, row.right() - 12.0, row.center().y, "Manage", "widgets-manage", true).1;
+            city_row = c.row(ui, "Weather City", Some("Leave empty to use your Windows location."), 220.0);
+        });
+        let field = Rect::from_min_size(pos2(city_row.right() - 12.0 - 220.0, city_row.center().y - 14.0), vec2(220.0, 28.0));
+        ui.painter().rect_filled(field, 5.0, theme::fg(5));
+        let inner = field.shrink2(vec2(8.0, 6.0));
+        let buffer = w.weather_city.get_or_insert_with(|| self.settings.weather_city.clone());
+        let hint = egui::RichText::new(crate::i18n::tr("Current location")).color(theme::FG_40()).font(theme::font(12.0));
+        let response = ui.put(inner, egui::TextEdit::singleline(buffer).id(egui::Id::unique("widgets-city")).frame(egui::Frame::NONE).margin(egui::Margin::ZERO).font(theme::font(12.0)).text_color(theme::FG()).hint_text(hint).desired_width(inner.width()));
+        response.widget_info(|| egui::WidgetInfo::text_edit(true, "Weather City", buffer.as_str(), ""));
+        if response.has_focus() {
+            ui.painter().rect_stroke(field, 5.0, Stroke::new(1.0, theme::ACCENT()), egui::StrokeKind::Inside);
+        }
+        let city = buffer.trim().to_owned();
+        let renamed = !response.has_focus() && city != self.settings.weather_city;
+        if renamed {
+            self.settings.weather_city = city;
+        }
+        if toggled {
+            self.settings.show_widgets = !self.settings.show_widgets;
+        }
+        if renamed || toggled {
+            self.save_settings();
+        }
+        if let Some(index) = w.extensions.iter().position(|e| e.id == "widgets") {
+            self.extension_table(ui, w, index, "", left, width, y);
+        }
+    }
+
+    fn widgets_ui(&mut self, ui: &mut Ui, w: &mut SettingsWindow, full: Rect) {
+        if !w.managing_widgets {
+            return;
+        }
+        let mut close = ui.input(|i| i.key_pressed(Key::Escape) || (i.modifiers.ctrl && i.key_pressed(Key::Enter)));
+        let mut save = false;
+        egui::Area::new(egui::Id::unique("widgets-manage-dialog")).order(egui::Order::Foreground).fixed_pos(full.min).show(ui.ctx(), |ui| {
+            ui.interact(full, egui::Id::unique("widgets-backdrop"), Sense::CLICK);
+            ui.painter().rect_filled(full, 0.0, Color32::from_black_alpha(102));
+            let panel = Rect::from_center_size(full.center(), vec2((full.width() - 32.0).min(830.0), (full.height() - 32.0).min(636.0)));
+            ui.painter().rect(panel, 8.0, theme::BG(), Stroke::new(1.0, theme::PANEL_BORDER()), egui::StrokeKind::Outside);
+            let preview = Rect::from_min_size(panel.min, vec2(panel.width(), if panel.height() < 560.0 { 176.0 } else { 242.0 }));
+            ui.painter().rect_filled(preview, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, theme::fg(6));
+            ui.painter().hline(preview.x_range(), preview.bottom(), Stroke::new(1.0, theme::SEPARATOR()));
+            let mock = Rect::from_center_size(preview.center(), vec2((panel.width() - 40.0).min(750.0), super::HEADER + 2.0 * super::INSET + crate::widgets::HEIGHT));
+            ui.painter().rect(mock, 8.0, theme::BG(), Stroke::new(1.0, theme::PANEL_BORDER()), egui::StrokeKind::Outside);
+            let glyph = Rect::from_center_size(pos2(mock.left() + 27.0, mock.top() + super::HEADER / 2.0), vec2(22.0, 22.0));
+            icons::paint_glyph(ui, "openray", glyph, theme::FG_60());
+            paint_text(ui, pos2(glyph.right() + 12.0, glyph.center().y), Align2::LEFT_CENTER, "Search for apps or commands...", theme::font(18.0), theme::FG_40(), mock.width() - 80.0);
+            let bar = Rect::from_min_size(pos2(mock.left() + super::INSET, mock.top() + super::HEADER + super::INSET), vec2(mock.width() - 2.0 * super::INSET, crate::widgets::HEIGHT));
+            if self.settings.widgets.is_empty() {
+                ui.painter().rect_filled(bar, 6.0, theme::fg(5));
+                paint_text(ui, bar.center(), Align2::CENTER_CENTER, "Click a widget below to add it", theme::font(12.0), theme::FG_60(), bar.width());
+            }
+            save |= crate::widgets::bar(ui, bar, &mut self.settings.widgets, &self.settings.weather_city, true);
+
+            let footer = Rect::from_min_max(pos2(panel.left(), panel.bottom() - 55.0), panel.max);
+            ui.painter().hline(footer.x_range(), footer.top(), Stroke::new(1.0, theme::SEPARATOR()));
+            let (done, clicked) = text_button(ui, footer.right() - 16.0, footer.center().y, "Done", "widgets-done", true);
+            close |= clicked;
+            let caps = super::keycaps(ui, done.left() - 8.0, footer.center().y, &["Ctrl".into(), "↵".into()]);
+            paint_text(ui, pos2(footer.left() + 24.0, footer.center().y), Align2::LEFT_CENTER, "Drag the widgets in the preview to change their order.", theme::font(12.0), theme::FG_60(), caps - footer.left() - 40.0);
+
+            let body = Rect::from_min_max(pos2(panel.left(), preview.bottom() + 1.0), pos2(panel.right(), footer.top()));
+            let mut body_ui = ui.new_child(UiBuilder::new().max_rect(body));
+            egui::ScrollArea::vertical().id_salt("widgets-grid").auto_shrink(false).show(&mut body_ui, |ui| {
+                let origin = ui.max_rect().min;
+                paint_text(ui, origin + vec2(24.0, 36.0), Align2::LEFT_CENTER, "Add Widgets", theme::weighted(16.0, theme::SEMIBOLD), theme::FG(), 400.0);
+                let width = (panel.width() - 4.0 * 24.0) / 3.0;
+                for (i, widget) in crate::widgets::Widget::ALL.into_iter().enumerate() {
+                    let left = origin.x + 24.0 + (i % 3) as f32 * (width + 24.0);
+                    let label_y = origin.y + 88.0 + (i / 3) as f32 * 110.0;
+                    let tile = Rect::from_min_size(pos2(left, label_y + 16.0), vec2(width, crate::widgets::HEIGHT));
+                    let on = self.settings.widgets.contains(&widget);
+                    let icon = Rect::from_min_size(pos2(left, label_y - 8.0), vec2(16.0, 16.0));
+                    icons::command_icon(&mut ui.new_child(UiBuilder::new().max_rect(icon)), &widget.icon(), widget.title(), 16.0);
+                    paint_text(ui, pos2(icon.right() + 8.0, label_y), Align2::LEFT_CENTER, widget.title(), theme::font(12.0), theme::FG_60(), width - 48.0);
+                    let response = ui.interact(tile, egui::Id::unique(("widgets-add", widget)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, crate::i18n::tr(widget.title())));
+                    crate::widgets::tile(ui, tile, widget, &self.settings.weather_city, None);
+                    if on {
+                        icons::paint_glyph(ui, "check", Rect::from_center_size(pos2(tile.right() - 8.0, label_y), vec2(14.0, 14.0)), theme::GREEN());
+                    }
+                    let border = if response.has_focus() { theme::ACCENT() } else if on { theme::GREEN().gamma_multiply(0.5) } else if response.hovered() { theme::fg(25) } else { Color32::TRANSPARENT };
+                    ui.painter().rect_stroke(tile, 6.0, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+                    if response.gained_focus() {
+                        response.scroll_to_me(None);
+                    }
+                    if response.clicked() {
+                        if on {
+                            self.settings.widgets.retain(|x| *x != widget);
+                        } else {
+                            self.settings.widgets.push(widget);
+                        }
+                        save = true;
+                    }
+                }
+                ui.expand_to_include_rect(Rect::from_min_size(origin, vec2(1.0, 88.0 + 110.0 + 16.0 + crate::widgets::HEIGHT + 24.0)));
+            });
+        });
+        if save {
+            self.save_settings();
+        }
+        if close {
+            w.managing_widgets = false;
         }
     }
 
