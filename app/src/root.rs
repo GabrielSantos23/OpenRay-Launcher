@@ -988,6 +988,17 @@ impl Launcher {
         match request {
             Request::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Request::OpenSettings => self.open_settings(ctx),
+            Request::ManageWidgets => {
+                self.open_settings(ctx);
+                if let Some(window) = &mut self.settings_window {
+                    window.manage_widgets();
+                }
+            }
+            Request::ToggleWidgets => {
+                self.settings.show_widgets = !self.settings.show_widgets;
+                self.save_settings();
+                self.hud = Some((Toast::Success(if self.settings.show_widgets { "Widgets shown" } else { "Widgets hidden" }.into()), ctx.input(|i| i.time)));
+            }
             Request::OpenNotes { create } => {
                 let notes = self.notes.get_or_insert_with(|| crate::notes::window::NotesWindow::open(self.data_dir.clone()));
                 if create {
@@ -1203,6 +1214,14 @@ impl Launcher {
                     top.view.set_argument(id, &self.argument);
                 }
             }
+        }
+        let mut list = list;
+        if self.views.is_empty() && self.query.is_empty() && self.settings.show_widgets && !self.settings.widgets.is_empty() && launcher::is_shown() {
+            let bar = Rect::from_min_size(pos2(full.left() + INSET, header.bottom() + INSET), vec2(full.width() - 2.0 * INSET, crate::widgets::HEIGHT));
+            if crate::widgets::bar(ui, bar, &mut self.settings.widgets, &self.settings.weather_city, false) {
+                self.save_settings();
+            }
+            list.min.y = bar.bottom();
         }
         self.list(ui, list, &rows);
         self.footer(ui, footer, current.as_ref(), &groups, None);

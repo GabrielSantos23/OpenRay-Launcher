@@ -54,6 +54,13 @@ The Tauri app was removed on 2026-11-13 (last present at commit 2925cc8). These 
 - **Hotkey recorder.** Only modifier + key chords. Single keys, double taps and per-side modifiers are not supported.
 - **Command hotkeys.** A hotkey runs the command's primary action through the launcher webview. That webview must have loaded its commands, which happens shortly after startup.
 
+## Widgets
+
+- **AI Agent Usage.** Nothing is sent or requested. Claude's numbers are the ones Claude Code last cached in `~/.claude.json` (`cachedUsageUtilization`), an undocumented field that can change; Codex's are the last `rate_limits` entry in the five newest `~/.codex/sessions` logs. Both only move when the tool itself runs on this machine, so hovering shows their age. A window whose reset time has passed is left out, and "No recent data" shows when none is left.
+- **Weather.** Without a city in Settings › Widgets it uses the Windows location. Celsius only.
+- **Now Playing.** Shows the session Windows calls current. The cover is drawn as the player supplies it, so a player that adds its own margins or logo to the picture shows them.
+- **Layout.** Widgets share the width equally; there is no resize.
+
 ## Applications
 
 - **Sources.** Start Menu shortcuts (`.lnk`, `.url`, `.appref-ms` under `%ProgramData%` and `%APPDATA%` Start Menu\Programs) and packaged apps from the shell AppsFolder are indexed.

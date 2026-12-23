@@ -192,6 +192,32 @@ impl Extension for Core {
     }
 }
 
+pub struct Widgets;
+
+impl Extension for Widgets {
+    fn id(&self) -> &'static str {
+        "widgets"
+    }
+
+    fn commands(&self) -> Vec<Command> {
+        let icon = Icon::Tile("layout-grid", Tone::Blue);
+        let mut manage = command(self.id(), "manage", "Manage Widgets", icon.clone(), "Command", "Open Command", |host| {
+            host.requests.push(Request::ManageWidgets);
+            Ok(())
+        });
+        manage.keywords = ["add", "reorder", "gerenciar", "adicionar"].map(String::from).to_vec();
+        let mut toggle = command(self.id(), "toggle", "Toggle Widget Visibility", icon, "Command", "Run Command", |host| {
+            host.requests.push(Request::ToggleWidgets);
+            Ok(())
+        });
+        toggle.keywords = ["show", "hide", "mostrar", "ocultar"].map(String::from).to_vec();
+        for cmd in [&mut manage, &mut toggle] {
+            cmd.subtitle = Some("Widgets".into());
+        }
+        vec![manage, toggle]
+    }
+}
+
 pub struct Notes;
 
 impl Extension for Notes {
@@ -219,7 +245,7 @@ impl Extension for Notes {
 }
 
 pub fn built_in() -> Vec<Box<dyn Extension>> {
-    vec![Box::new(Applications), Box::new(calculator::Calculator), Box::new(calendar::CalendarExtension), Box::new(clipboard_history::ClipboardHistory), Box::new(contacts::Contacts), Box::new(dictionary::Dictionary), Box::new(emoji::EmojiPicker), Box::new(file_search::FileSearch), Box::new(focus::Focus), Box::new(games::Games), Box::new(quicklinks::Quicklinks), Box::new(run::Run), Box::new(screenshots::Screenshots), Box::new(script_commands::ScriptCommands), Box::new(snippets::Snippets), Box::new(menu_items::MenuItems), Box::new(windows::Navigation), Box::new(Notes), Box::new(system::System), Box::new(system_pages::SystemPages), Box::new(translator::Translator), Box::new(web::Urls), Box::new(web::WebSearches), Box::new(windows::WindowManagement), Box::new(Core)]
+    vec![Box::new(Applications), Box::new(calculator::Calculator), Box::new(calendar::CalendarExtension), Box::new(clipboard_history::ClipboardHistory), Box::new(contacts::Contacts), Box::new(dictionary::Dictionary), Box::new(emoji::EmojiPicker), Box::new(file_search::FileSearch), Box::new(focus::Focus), Box::new(games::Games), Box::new(quicklinks::Quicklinks), Box::new(run::Run), Box::new(screenshots::Screenshots), Box::new(script_commands::ScriptCommands), Box::new(snippets::Snippets), Box::new(menu_items::MenuItems), Box::new(windows::Navigation), Box::new(Notes), Box::new(system::System), Box::new(system_pages::SystemPages), Box::new(translator::Translator), Box::new(web::Urls), Box::new(web::WebSearches), Box::new(Widgets), Box::new(windows::WindowManagement), Box::new(Core)]
 }
 
 pub fn load(extensions: &[Box<dyn Extension>], settings: &crate::store::Settings) -> Vec<Command> {

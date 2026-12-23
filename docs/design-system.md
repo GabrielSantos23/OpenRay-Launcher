@@ -174,3 +174,14 @@ Not yet measured:
 - show and hide animation;
 - the hover color on the live app;
 - text baselines to the pixel.
+
+## Widgets
+
+Measured from the user's screenshot of the Manage dialog in Raycast 2.16.0.0 at 100 %.
+
+| Element | Reference | Openray |
+|---|---|---|
+| Tile | 64 px tall, 8 px apart, 8 px from the launcher edge and header, radius ≈ 6 | Same (`widgets::HEIGHT`, `GAP`), fill fg 5 % ≈ |
+| Tile text | two lines 16 px apart around the center, 12 px ≈; play button 22 px, center 22 px from the left, text at +43 | Same; below 220 px wide the play button moves above the text |
+| Manage dialog | 830×636, preview 242 px, footer 55 px, 24 px side padding, three columns with 24 px gaps, 110 px row pitch | Same; shrinks and scrolls in a small Settings window |
+| Added tile | 1 px green border | Green at 50 % ≈, plus a check mark |
