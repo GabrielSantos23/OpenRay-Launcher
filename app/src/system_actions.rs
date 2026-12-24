@@ -81,6 +81,45 @@ fn speaker(change: impl FnOnce(&IAudioEndpointVolume) -> windows::core::Result<(
     change(&default_volume(eRender)?).map_err(message)
 }
 
+fn stepped(level: f32, steps: i32) -> f32 {
+    ((level * 100.0).round() + (steps * 2) as f32).clamp(0.0, 100.0) / 100.0
+}
+
+pub fn step_volume(steps: i32) -> Result<f32, String> {
+    let mut level = 0.0;
+    speaker(|v| unsafe {
+        level = stepped(v.GetMasterVolumeLevelScalar()?, steps);
+        if steps > 0 {
+            v.SetMute(false, std::ptr::null())?;
+        }
+        v.SetMasterVolumeLevelScalar(level, std::ptr::null())?;
+        if v.GetMute()?.as_bool() {
+            level = 0.0;
+        }
+        Ok(())
+    })?;
+    Ok(level)
+}
+
+pub fn peak() -> f32 {
+    use std::cell::RefCell;
+    use std::time::{Duration, Instant};
+    use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+    thread_local!(static METER: RefCell<Option<(Option<IAudioMeterInformation>, Instant)>> = const { RefCell::new(None) });
+    METER.with_borrow_mut(|meter| {
+        if meter.as_ref().is_none_or(|(_, at)| at.elapsed() > Duration::from_secs(3)) {
+            let found = enumerator().ok().and_then(|e| unsafe { e.GetDefaultAudioEndpoint(eRender, eMultimedia).and_then(|d| d.Activate(CLSCTX_ALL, None)) }.ok());
+            *meter = Some((found, Instant::now()));
+        }
+        meter.as_ref().and_then(|(m, _)| m.as_ref()).and_then(|m| unsafe { m.GetPeakValue() }.ok()).unwrap_or(0.0)
+    })
+}
+
+pub fn chime() {
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC};
+    let _ = unsafe { PlaySoundW(w!("SystemNotification"), None, SND_ALIAS | SND_ASYNC) };
+}
+
 fn toggle_microphones() -> Result<(), String> {
     let mut volumes = Vec::new();
     unsafe {
@@ -256,6 +295,13 @@ pub fn run(hide: &dyn Fn(), action: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volume_steps_stay_in_range() {
+        assert_eq!(stepped(0.5, 1), 0.52);
+        assert_eq!(stepped(0.5, -3), 0.44);
+        assert_eq!((stepped(0.99, 1), stepped(0.01, -1)), (1.0, 0.0));
+    }
 
     #[test]
     fn volume_presets_parse_percentages() {

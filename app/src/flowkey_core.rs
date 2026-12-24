@@ -852,6 +852,31 @@ pub mod media {
         unsafe { SendInput(&[key(false), key(true)], std::mem::size_of::<INPUT>() as i32) };
     }
 
+    fn shuffle_of(session: &windows::Media::Control::GlobalSystemMediaTransportControlsSession) -> Option<bool> {
+        let info = session.GetPlaybackInfo().ok()?;
+        info.Controls().ok()?.IsShuffleEnabled().ok().filter(|on| *on)?;
+        info.IsShuffleActive().ok()?.Value().ok()
+    }
+
+    fn session() -> Option<windows::Media::Control::GlobalSystemMediaTransportControlsSession> {
+        Manager::RequestAsync().ok()?.get().ok()?.GetCurrentSession().ok()
+    }
+
+    pub fn shuffle() -> Option<bool> {
+        shuffle_of(&session()?)
+    }
+
+    pub fn can_seek() -> bool {
+        let controls = session().and_then(|s| s.GetPlaybackInfo().ok()).and_then(|i| i.Controls().ok());
+        controls.is_some_and(|c| c.IsPlaybackPositionEnabled().unwrap_or(false))
+    }
+
+    pub fn seek(ms: u32) -> bool {
+        let Some(session) = session() else { return false };
+        let start = session.GetTimelineProperties().and_then(|t| t.StartTime()).map_or(0, |d| d.Duration);
+        session.TryChangePlaybackPositionAsync(start + i64::from(ms) * 10_000).and_then(|op| op.get()).unwrap_or(false)
+    }
+
     pub fn control(command: &str) -> Res<()> {
         let session = Manager::RequestAsync().and_then(|op| op.get()).ok().and_then(|manager| manager.GetCurrentSession().ok());
         if let Some(session) = session {
@@ -859,11 +884,15 @@ pub mod media {
                 "playPause" => session.TryTogglePlayPauseAsync(),
                 "next" => session.TrySkipNextAsync(),
                 "previous" => session.TrySkipPreviousAsync(),
+                "shuffle" => session.TryChangeShuffleActiveAsync(!shuffle_of(&session).unwrap_or(false)),
                 _ => return Err(fail("invalidParams", "command must be playPause, next or previous")),
             };
             if operation.and_then(|op| op.get()).unwrap_or(false) {
                 return Ok(());
             }
+        }
+        if command == "shuffle" {
+            return Err(fail("unsupported", "the player does not support shuffle"));
         }
         press(match command {
             "playPause" => VK_MEDIA_PLAY_PAUSE,

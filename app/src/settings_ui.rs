@@ -26,7 +26,7 @@ fn SEPARATOR() -> Color32 {
 }
 const PAGES: [(&str, &str, &str, &[&str]); 6] = [
     ("general", "General", "settings", &["open at login", "system tray", "hotkey", "start menu"]),
-    ("launcher", "Launcher", "rocket", &["show openray on", "screen", "monitor"]),
+    ("launcher", "Launcher", "rocket", &["show openray on", "screen", "monitor", "notch", "notch color", "pill", "dynamic island", "lyrics", "karaoke", "agents", "claude", "permission", "tasks", "timer", "file tray"]),
     ("widgets", "Widgets", "layout-grid", &["music", "clock", "weather", "claude", "codex"]),
     ("shortcuts", "Shortcuts", "command", &["alias", "hotkey", "commands"]),
     ("keyboard", "Keyboard", "keyboard", &["escape key", "esc"]),
@@ -84,6 +84,7 @@ pub struct SettingsWindow {
     ask: Option<Ask>,
     managing_widgets: bool,
     weather_city: Option<String>,
+    agent_hook: Option<bool>,
 }
 
 impl SettingsWindow {
@@ -110,6 +111,7 @@ impl SettingsWindow {
             ask: None,
             managing_widgets: false,
             weather_city: None,
+            agent_hook: None,
         }
     }
 
@@ -247,9 +249,23 @@ fn text_button(ui: &mut Ui, right: f32, center_y: f32, label: &str, id: &str, en
     (rect, enabled && response.clicked())
 }
 
+fn glyph_button(ui: &mut Ui, center: egui::Pos2, glyph: &str, label: &str, enabled: bool) -> bool {
+    let rect = Rect::from_center_size(center, vec2(CONTROL, CONTROL));
+    let response = ui.interact(rect, egui::Id::unique(("settings-glyph", label)), if enabled { Sense::click() } else { Sense::hover() });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    if enabled && response.hovered() {
+        ui.painter().rect_filled(rect, 5.0, theme::CONTROL_HOVER());
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(rect.expand(2.0), 7.0, Stroke::new(1.0, theme::ACCENT()), egui::StrokeKind::Outside);
+    }
+    icons::paint_glyph(ui, glyph, Rect::from_center_size(center, vec2(14.0, 14.0)), if enabled { theme::FG_60() } else { theme::fg(20) });
+    enabled && response.clicked()
+}
+
 fn switch(ui: &mut Ui, right: f32, center_y: f32, on: bool, label: &str) -> bool {
     let rect = Rect::from_min_size(pos2(right - 28.0, center_y - 8.0), vec2(28.0, 16.0));
-    let response = ui.interact(rect, egui::Id::unique(("settings-switch", label)), Sense::click());
+    let response = ui.interact(rect.expand(4.0), egui::Id::unique(("settings-switch", label)), Sense::click());
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, true, on, label));
     if on {
         ui.painter().rect_filled(rect, 8.0, theme::ACCENT());
@@ -308,6 +324,27 @@ impl Card {
         self.y += height;
         row
     }
+}
+
+fn order_card(ui: &mut Ui, left: f32, width: f32, y: &mut f32, title: &str, hint: &str, rows: &[(&str, Option<&str>, bool)]) -> (Option<usize>, Option<(usize, usize)>) {
+    let (mut toggled, mut moved) = (None, None);
+    card(ui, y, left, width, |ui, c| {
+        c.row(ui, title, Some(hint), 0.0);
+        for (i, (name, detail, on)) in rows.iter().enumerate() {
+            let row = c.row(ui, name, *detail, 120.0);
+            let (right, center) = (row.right() - 12.0, row.center().y);
+            if switch(ui, right, center, *on, name) {
+                toggled = Some(i);
+            }
+            for (x, glyph, label, to) in [(right - 52.0, "arrow-down", "Move Down", i + 1), (right - 80.0, "arrow-up", "Move Up", i.wrapping_sub(1))] {
+                let label = format!("{}: {}", crate::i18n::tr(label), crate::i18n::tr(name));
+                if glyph_button(ui, pos2(x, center), glyph, &label, to < rows.len()) {
+                    moved = Some((i, to));
+                }
+            }
+        }
+    });
+    (toggled, moved)
 }
 
 fn card(ui: &mut Ui, y: &mut f32, left: f32, width: f32, body: impl FnOnce(&mut Ui, &mut Card)) {
@@ -416,7 +453,7 @@ impl Launcher {
             }
             match w.page.as_str() {
                 "general" => self.general_page(ui, w, left, width, &mut y),
-                "launcher" => self.launcher_page(ui, left, width, &mut y),
+                "launcher" => self.launcher_page(ui, w, left, width, &mut y),
                 "keyboard" => self.keyboard_page(ui, left, width, &mut y),
                 "widgets" => self.widgets_page(ui, w, left, width, &mut y),
                 "extensions" => flowkey_install_page(ui, w, left, width, &mut y),
@@ -603,7 +640,7 @@ impl Launcher {
         }
     }
 
-    fn launcher_page(&mut self, ui: &mut Ui, left: f32, width: f32, y: &mut f32) {
+    fn launcher_page(&mut self, ui: &mut Ui, w: &mut SettingsWindow, left: f32, width: f32, y: &mut f32) {
         let options = [("mouse-screen", "Screen containing mouse", "monitor"), ("active-screen", "Screen with active window", "app-window"), ("primary-screen", "Primary screen", "monitor")];
         let current = match self.settings.show_on {
             ShowOn::MouseScreen => "mouse-screen",
@@ -618,6 +655,67 @@ impl Launcher {
                 "primary-screen" => ShowOn::PrimaryScreen,
                 _ => ShowOn::MouseScreen,
             };
+            self.save_settings();
+        }
+        let options = crate::notch::MODES.map(|(_, id, title, glyph)| (id, title, glyph));
+        let current = crate::notch::MODES.iter().find(|m| m.0 == self.settings.notch).map_or("off", |m| m.1);
+        card(ui, y, left, width, |ui, c| row = c.row(ui, "Notch", Some("Music, calendar, tasks, files and AI agents at the top of your main screen. Click it to open it. Drag it sideways to change tracks, or scroll to set the volume."), 260.0));
+        if let Some(value) = self.select(ui, row.right() - 12.0, row.center().y, 4, "Notch", &options, current) {
+            self.settings.notch = crate::notch::MODES.iter().find(|m| m.1 == value).map_or(Default::default(), |m| m.0);
+            self.save_settings();
+        }
+        if self.settings.notch != crate::store::NotchMode::Off {
+            let current = if self.settings.notch_follows_theme { "app" } else { "black" };
+            card(ui, y, left, width, |ui, c| row = c.row(ui, "Notch Color", None, 260.0));
+            if let Some(value) = self.select(ui, row.right() - 12.0, row.center().y, 5, "Notch Color", &[("black", "Black", "moon"), ("app", "Same as Openray", "sun-moon")], current) {
+                self.settings.notch_follows_theme = value == "app";
+                self.save_settings();
+            }
+            self.notch_widgets_card(ui, left, width, y);
+            self.agents_card(ui, w, left, width, y);
+            self.lyrics_card(ui, left, width, y);
+        }
+    }
+
+    fn agents_card(&mut self, ui: &mut Ui, w: &mut SettingsWindow, left: f32, width: f32, y: &mut f32) {
+        let on = *w.agent_hook.get_or_insert_with(crate::agent_hook::installed);
+        let mut toggled = false;
+        card(ui, y, left, width, |ui, c| {
+            let row = c.row(ui, "Answer Claude in the Notch", Some("Allow or deny what Claude Code asks for without opening its window. Adds a hook to Claude's settings.json and keeps a backup next to it."), 60.0);
+            toggled = switch(ui, row.right() - 12.0, row.center().y, on, "Answer Claude in the Notch");
+        });
+        if toggled {
+            match crate::agent_hook::install(!on) {
+                Ok(()) => w.agent_hook = Some(!on),
+                Err(e) => w.error = Some(e),
+            }
+        }
+    }
+
+    fn lyrics_card(&mut self, ui: &mut Ui, left: f32, width: f32, y: &mut f32) {
+        let rows: Vec<_> = self.settings.lyrics.iter().map(|c| (c.source.title(), Some(c.source.timing()), c.on)).collect();
+        let (toggled, moved) = order_card(ui, left, width, y, "Lyrics", "The title, artist and length of each track go to the services you turn on. Word by word lyrics win, then this order.", &rows);
+        if let Some(i) = toggled {
+            self.settings.lyrics[i].on = !self.settings.lyrics[i].on;
+        }
+        if let Some((from, to)) = moved {
+            self.settings.lyrics.swap(from, to);
+        }
+        if toggled.is_some() || moved.is_some() {
+            self.save_settings();
+        }
+    }
+
+    fn notch_widgets_card(&mut self, ui: &mut Ui, left: f32, width: f32, y: &mut f32) {
+        let rows: Vec<_> = self.settings.notch_widgets.iter().map(|c| (c.tile.title(), None, c.on)).collect();
+        let (toggled, moved) = order_card(ui, left, width, y, "Notch Widgets", "What the Home tab of the notch shows, in this order, three at a time.", &rows);
+        if let Some(i) = toggled {
+            self.settings.notch_widgets[i].on = !self.settings.notch_widgets[i].on;
+        }
+        if let Some((from, to)) = moved {
+            self.settings.notch_widgets.swap(from, to);
+        }
+        if toggled.is_some() || moved.is_some() {
             self.save_settings();
         }
     }
@@ -661,6 +759,7 @@ impl Launcher {
     }
 
     fn widgets_ui(&mut self, ui: &mut Ui, w: &mut SettingsWindow, full: Rect) {
+        const PITCH: f32 = crate::widgets::HEIGHT + 46.0;
         if !w.managing_widgets {
             return;
         }
@@ -671,7 +770,7 @@ impl Launcher {
             ui.painter().rect_filled(full, 0.0, Color32::from_black_alpha(102));
             let panel = Rect::from_center_size(full.center(), vec2((full.width() - 32.0).min(830.0), (full.height() - 32.0).min(636.0)));
             ui.painter().rect(panel, 8.0, theme::BG(), Stroke::new(1.0, theme::PANEL_BORDER()), egui::StrokeKind::Outside);
-            let preview = Rect::from_min_size(panel.min, vec2(panel.width(), if panel.height() < 560.0 { 176.0 } else { 242.0 }));
+            let preview = Rect::from_min_size(panel.min, vec2(panel.width(), if panel.height() < 560.0 { 210.0 } else { 242.0 }));
             ui.painter().rect_filled(preview, egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 }, theme::fg(6));
             ui.painter().hline(preview.x_range(), preview.bottom(), Stroke::new(1.0, theme::SEPARATOR()));
             let mock = Rect::from_center_size(preview.center(), vec2((panel.width() - 40.0).min(750.0), super::HEADER + 2.0 * super::INSET + crate::widgets::HEIGHT));
@@ -681,7 +780,7 @@ impl Launcher {
             paint_text(ui, pos2(glyph.right() + 12.0, glyph.center().y), Align2::LEFT_CENTER, "Search for apps or commands...", theme::font(18.0), theme::FG_40(), mock.width() - 80.0);
             let bar = Rect::from_min_size(pos2(mock.left() + super::INSET, mock.top() + super::HEADER + super::INSET), vec2(mock.width() - 2.0 * super::INSET, crate::widgets::HEIGHT));
             if self.settings.widgets.is_empty() {
-                ui.painter().rect_filled(bar, 6.0, theme::fg(5));
+                ui.painter().rect_filled(bar, crate::widgets::RADIUS, theme::fg(5));
                 paint_text(ui, bar.center(), Align2::CENTER_CENTER, "Click a widget below to add it", theme::font(12.0), theme::FG_60(), bar.width());
             }
             save |= crate::widgets::bar(ui, bar, &mut self.settings.widgets, &self.settings.weather_city, true);
@@ -701,7 +800,7 @@ impl Launcher {
                 let width = (panel.width() - 4.0 * 24.0) / 3.0;
                 for (i, widget) in crate::widgets::Widget::ALL.into_iter().enumerate() {
                     let left = origin.x + 24.0 + (i % 3) as f32 * (width + 24.0);
-                    let label_y = origin.y + 88.0 + (i / 3) as f32 * 110.0;
+                    let label_y = origin.y + 88.0 + (i / 3) as f32 * PITCH;
                     let tile = Rect::from_min_size(pos2(left, label_y + 16.0), vec2(width, crate::widgets::HEIGHT));
                     let on = self.settings.widgets.contains(&widget);
                     let icon = Rect::from_min_size(pos2(left, label_y - 8.0), vec2(16.0, 16.0));
@@ -714,7 +813,7 @@ impl Launcher {
                         icons::paint_glyph(ui, "check", Rect::from_center_size(pos2(tile.right() - 8.0, label_y), vec2(14.0, 14.0)), theme::GREEN());
                     }
                     let border = if response.has_focus() { theme::ACCENT() } else if on { theme::GREEN().gamma_multiply(0.5) } else if response.hovered() { theme::fg(25) } else { Color32::TRANSPARENT };
-                    ui.painter().rect_stroke(tile, 6.0, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+                    ui.painter().rect_stroke(tile, crate::widgets::RADIUS, Stroke::new(1.0, border), egui::StrokeKind::Inside);
                     if response.gained_focus() {
                         response.scroll_to_me(None);
                     }
@@ -727,7 +826,7 @@ impl Launcher {
                         save = true;
                     }
                 }
-                ui.expand_to_include_rect(Rect::from_min_size(origin, vec2(1.0, 88.0 + 110.0 + 16.0 + crate::widgets::HEIGHT + 24.0)));
+                ui.expand_to_include_rect(Rect::from_min_size(origin, vec2(1.0, 88.0 + PITCH + 16.0 + crate::widgets::HEIGHT + 24.0)));
             });
         });
         if save {

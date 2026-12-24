@@ -1,8 +1,8 @@
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
-use windows::core::w;
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+use windows::core::{w, PCWSTR};
+use windows::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ};
 
 const TOOLS: [u32; 3] = [228_980, 1_070_560, 1_391_110];
 const SKIPPED_EXES: [&str; 11] = ["unins", "crash", "redist", "setup", "vcredist", "dxsetup", "anticheat", "installer", "settings", "hlds", "server"];
@@ -142,9 +142,54 @@ pub fn is_steam_shortcut(url_file: &str, games: &[Game]) -> bool {
     })
 }
 
+fn known_game(path: &str, known: &[String]) -> bool {
+    path.to_ascii_lowercase().contains(r"\steamapps\common\") || known.iter().any(|k| k.eq_ignore_ascii_case(path))
+}
+
+fn windows_games() -> Vec<String> {
+    let mut store = HKEY::default();
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, w!(r"System\GameConfigStore\Children"), None, KEY_READ, &mut store) }.is_err() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for index in 0.. {
+        let mut name = [0u16; 256];
+        let mut len = name.len() as u32;
+        if unsafe { RegEnumKeyExW(store, index, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) }.is_err() {
+            break;
+        }
+        let mut buffer = [0u16; 1024];
+        let mut size = (buffer.len() * 2) as u32;
+        if unsafe { RegGetValueW(store, PCWSTR(name.as_ptr()), w!("MatchedExeFullPath"), RRF_RT_REG_SZ, None, Some(buffer.as_mut_ptr() as _), Some(&mut size)) }.is_ok() {
+            let len = buffer.iter().position(|&c| c == 0).unwrap_or(0);
+            found.push(String::from_utf16_lossy(&buffer[..len]));
+        }
+    }
+    let _ = unsafe { RegCloseKey(store) };
+    found
+}
+
+pub fn is_game(path: &str) -> bool {
+    known_game(path, &windows_games())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn games_come_from_steam_folders_and_the_windows_list() {
+        let known = [r"C:\Riot Games\VALORANT\live\VALORANT.exe".to_owned()];
+        let found = [r"D:\SteamLibrary\steamapps\common\Portal 2\portal2.exe", r"c:\riot games\valorant\live\valorant.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\Windows\explorer.exe"].map(|p| known_game(p, &known));
+        assert_eq!(found, [true, true, false, false]);
+    }
+
+    #[test]
+    #[ignore = "reads this machine's game list"]
+    fn prints_windows_games() {
+        let games = windows_games();
+        println!("{} games, first {:?}", games.len(), games.first());
+    }
 
     const MANIFEST: &str = "\"AppState\"\n{\n\t\"appid\"\t\t\"1238860\"\n\t\"name\"\t\t\"Battlefield 4™ \"\n\t\"StateFlags\"\t\t\"4\"\n\t\"installdir\"\t\t\"Battlefield 4\"\n}\n";
 

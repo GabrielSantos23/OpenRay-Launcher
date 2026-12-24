@@ -59,7 +59,28 @@ The Tauri app was removed on 2026-11-13 (last present at commit 2925cc8). These 
 - **AI Agent Usage.** Nothing is sent or requested. Claude's numbers are the ones Claude Code last cached in `~/.claude.json` (`cachedUsageUtilization`), an undocumented field that can change; Codex's are the last `rate_limits` entry in the five newest `~/.codex/sessions` logs. Both only move when the tool itself runs on this machine, so hovering shows their age. A window whose reset time has passed is left out, and "No recent data" shows when none is left.
 - **Weather.** Without a city in Settings › Widgets it uses the Windows location. Celsius only.
 - **Now Playing.** Shows the session Windows calls current. The cover is drawn as the player supplies it, so a player that adds its own margins or logo to the picture shows them.
-- **Layout.** Widgets share the width equally; there is no resize.
+- **Layout.** Widgets share the width equally; there is no resize. They are 84 px tall. The weather shows the condition from 220 px of width and the day's range from 300 px, so with three or four widgets it has neither or only the condition.
+
+## Notch
+
+- **Screen.** It shows on the primary monitor only. The launcher grows out of it only when it opens on that monitor; elsewhere it opens as before.
+- **Show on hover.** The whole pill area reacts after 150 ms, so it covers what sits there, such as browser tabs. While the launcher is open the notch stays visible beside it, so in this mode the launcher opens without the morph. Over a fullscreen game it stays hidden.
+- **Appearance.** Black by default, also in the light theme. Settings › Launcher › Notch Color makes it follow the app's light or dark colors.
+- **Screenshots.** The notch is part of what is captured. With it on, a capture waits 320 ms for the closing animation instead of 180 ms.
+- **Compared with the NotchNook video.** Messages, AirDrop and file conversion are left out by request. Contents fade instead of blurring, because egui has no blur. The list button shows or hides the lyrics: Windows gives no access to a player's queue. Sizes were read off video frames, so they are approximate.
+- **Games.** A window that covers the main screen counts as a game when its program is in a Steam library, is in the list Windows keeps of games it has seen (`GameConfigStore`), or uses exclusive Direct3D fullscreen. A new borderless game that Windows does not know keeps the notch. A program that is in that list by mistake hides it. The check repeats every 2 s.
+- **Opening.** Only a click opens it, except that files dragged over it open the File Tray.
+- **Closing.** With lyrics showing it covers what is under it until a click outside. The mouse buttons are read every 40 ms, only while the notch is on.
+- **Notch widgets.** Order is changed with arrows in Settings, not by dragging. A running timer shows its widget even when it is turned off, so it can be stopped.
+- **Permission requests.** Claude Code only; Codex has no such hook. Off until turned on in Settings. Claude's own prompt stays available and the first answer wins. Questions and plan approvals are not shown, because they need more than yes or no. With Openray closed, Claude asks as usual. The switch rewrites Claude's `settings.json` and leaves a copy as `settings.json.openray.bak`; uninstalling Openray does not remove the hook.
+- **Agents.** Read from `~/.claude` and `~/.codex`; nothing is sent. Tokens are input plus output, with cached input apart. Cost shows only what Claude Code reports; Codex reports none. Claude's context is shown in tokens, Codex's as a share of its window. A reply is copied, not sent. Completed sessions cover the last day.
+- **File tray.** It keeps paths, not copies: a file moved or deleted shows as not found. One file is dragged at a time, as a copy or link.
+- **Focus timer.** It stops when Openray closes or the notch is turned off, and is separate from the Focus command.
+- **Calendar.** It needs calendar access in Windows, and shows events only; to-dos live in `notch.json`.
+- **Volume.** Scrolling changes the default output device's master volume, not the player's own. The level shows only for changes made on the notch. Scrolling up unmutes, as the volume keys do.
+- **Lyrics.** Only synced lyrics are shown, and only when the player reports its position and duration to Windows. When the Music page is open, the title, artist and duration go to every service turned on: BiniLyrics, Unison, KuGou, QQ Music and LRCLIB by default; NetEase starts off. These are public but mostly undocumented endpoints and can stop working. Better Lyrics' own service is left out because it needs a browser challenge. Results stay in memory for the last 8 tracks. Backing vocals are not shown.
+- **Processor.** Share of one core, release build, measured once on 2026-12-23: 5 % compact with music, 2 % on Home, 14 % with lyrics moving, 3 % on AI Agents, 6 % compact with a working agent (its log is read every 3 s).
+- **Memory.** Measured before the pages were added: about 12 MB of private memory more than with the notch off (199 against 187 MB, release build, 2026-12-23); idle CPU stayed under 0.5 % of one core.
 
 ## Applications
 

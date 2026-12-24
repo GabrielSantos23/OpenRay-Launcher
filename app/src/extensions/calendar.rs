@@ -28,7 +28,7 @@ pub fn local_day(ms: i64) -> i64 {
     (ms + offset(ms)).div_euclid(DAY)
 }
 
-fn day_start(day: i64) -> i64 {
+pub fn day_start(day: i64) -> i64 {
     from_local(day * DAY)
 }
 

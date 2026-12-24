@@ -29,6 +29,11 @@ pub fn get(url: &str) -> Result<(u16, Vec<u8>), Failure> {
     read(agent().get(url).call())
 }
 
+pub fn get_from(url: &str, referer: &str) -> Result<(u16, Vec<u8>), Failure> {
+    let request = agent().get(url);
+    read(if referer.is_empty() { request } else { request.header("Referer", referer) }.call())
+}
+
 pub fn get_json(url: &str) -> Result<Option<Value>, Failure> {
     match get(url)? {
         (404, _) => Ok(None),

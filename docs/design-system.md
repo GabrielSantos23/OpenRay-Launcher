@@ -181,7 +181,25 @@ Measured from the user's screenshot of the Manage dialog in Raycast 2.16.0.0 at 
 
 | Element | Reference | Openray |
 |---|---|---|
-| Tile | 64 px tall, 8 px apart, 8 px from the launcher edge and header, radius ≈ 6 | Same (`widgets::HEIGHT`, `GAP`), fill fg 5 % ≈ |
-| Tile text | two lines 16 px apart around the center, 12 px ≈; play button 22 px, center 22 px from the left, text at +43 | Same; below 220 px wide the play button moves above the text |
-| Manage dialog | 830×636, preview 242 px, footer 55 px, 24 px side padding, three columns with 24 px gaps, 110 px row pitch | Same; shrinks and scrolls in a small Settings window |
+| Tile | 64 px tall, 8 px apart, 8 px from the launcher edge and header, radius ≈ 6 | Notch style by owner request: 84 px tall, radius 16, 10 px padding, fill fg 5 %, border fg 9 %; same gaps. All ≈ |
+| Tile text | two lines 16 px apart around the center, 12 px ≈; play button 22 px, center 22 px from the left, text at +43 | 13 px semibold title, 12 px second line; the player has a cover and three buttons, agents have rings of what is left. Below 220 px wide the cover is 36 px |
+| Manage dialog | 830×636, preview 242 px, footer 55 px, 24 px side padding, three columns with 24 px gaps, 110 px row pitch | Same, with a 130 px pitch; shrinks and scrolls in a small Settings window |
 | Added tile | 1 px green border | Green at 50 % ≈, plus a check mark |
+
+## Notch
+
+Not a Raycast surface. Pill size and gap, attached size, and hover delays come from V-Notch's source. Everything else follows the NotchNook promo video by eye, so all page sizes are ≈. With Notch Color set to Same as Openray it uses the app's `BG` and `FG` tokens; the notch accents have a darker set for the light theme (own choice, at least 4.5:1 on `BG`).
+
+| Element | Openray |
+|---|---|
+| Floating pill | 220×40, 8 px from the top, fully round |
+| Attached | 230×34, 12 px bottom corners (V-Notch: 8), 6 px curves outward at the top edge (12 px when open) |
+| Pages | 28 px corners. Home 744×154 (narrower with one or two widgets in the view), Music 372×176 (728 with lyrics, 340 tall enlarged), Calendar 580×272, File Tray 580×172, AI Agents 744×396 |
+| Tabs | 32 px pill 8 px below the page, 36 px per tab |
+| Notices | track 70×26 px larger than compact, 3 s; timer end 300×64, 8 s; permission request 480 px wide, command up to 108 px tall and then scrolls, buttons ignored for 500 ms |
+| Colors | orange `#FF9F0A` (timer, to-dos), blue `#0A84FF` (today, tray, output), green `#4ADE80` (activity, limits), Claude `#E8854F`, Codex `#5B8DEF`, weather `#2B5797` to `#4776B4` from top to bottom, white icons |
+| Fill | `#000000`, shadow 4 px down, 20 px blur, black at 43 % |
+| Timing | hover 150 ms in, 400 ms out; opens on click; opens in 400 ms, closes in 280 ms, exponential ease out; instant when Windows animations are off |
+| Track drag | from 40 px, when 1.6 times wider than tall (V-Notch); the shape follows at 30 %, 20 px at most, and returns in 350 ms |
+| Lyrics | 16 px semibold, 8 px between lines; other lines at 32 % opacity; scroll 500 ms, 45 ms later per line below; highlight edge 14 px; sung words rise 1.5 px; three dots in breaks of 4 s or more. All values ≈, chosen by eye after Better Lyrics |
+| Volume and track notice | 1.2 s; 4 px bar |
