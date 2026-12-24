@@ -2,14 +2,14 @@ use crate::store::ShowOn;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Foundation::{CloseHandle, COLORREF, HWND, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWMWINDOWATTRIBUTE};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, GetWindowDC, MonitorFromPoint, MonitorFromWindow, PatBlt, ReleaseDC, BLACKNESS, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, GetAncestor, GetCursorPos, GetForegroundWindow, GetShellWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindow,
-    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GA_ROOT, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, LWA_ALPHA,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    SetForegroundWindow, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, HWND_NOTOPMOST, HWND_TOPMOST, LWA_ALPHA,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
 };
 
 pub const WIDTH: f32 = 750.0;
@@ -42,13 +42,41 @@ pub fn set_dwm<T>(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: T) {
     }
 }
 
-fn set_hidden_styles(hwnd: HWND, hidden: bool) {
+pub fn set_alpha(alpha: u8) {
+    unsafe {
+        let _ = SetLayeredWindowAttributes(launcher(), COLORREF(0), alpha, LWA_ALPHA);
+    }
+}
+
+pub fn window_rect() -> Option<RECT> {
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(window()?, &mut rect) }.ok()?;
+    Some(rect)
+}
+
+pub fn prepare_transparent(hwnd: HWND) {
+    let mut rect = RECT::default();
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let frame = WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0;
+        if style & frame != 0 {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, (style & !frame | WS_POPUP.0) as isize);
+            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        let _ = GetWindowRect(hwnd, &mut rect);
+        let dc = GetWindowDC(Some(hwnd));
+        let _ = PatBlt(dc, 0, 0, rect.right - rect.left, rect.bottom - rect.top, BLACKNESS);
+        ReleaseDC(Some(hwnd), dc);
+    }
+}
+
+fn set_hidden_styles(hwnd: HWND, hidden: bool, alpha: u8) {
     unsafe {
         let ex = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & !WS_EX_APPWINDOW.0) | WS_EX_LAYERED.0 | WS_EX_TOOLWINDOW.0;
         let toggled = WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0;
         let ex = if hidden { ex | toggled } else { ex & !toggled };
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex as isize);
-        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), if hidden { 0 } else { 255 }, LWA_ALPHA);
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA);
         let z = if hidden { HWND_NOTOPMOST } else { HWND_TOPMOST };
         let _ = SetWindowPos(hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     }
@@ -59,7 +87,7 @@ pub fn init(hwnd: HWND) {
     set_dwm(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
     set_dwm(hwnd, DWMWA_BORDER_COLOR, crate::theme::WINDOW_BORDER());
     set_dwm(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, 1i32);
-    set_hidden_styles(hwnd, true);
+    set_hidden_styles(hwnd, true, 0);
 }
 
 fn cursor() -> POINT {
@@ -138,7 +166,7 @@ pub fn force_foreground(hwnd: HWND) {
     }
 }
 
-fn process_path(hwnd: HWND) -> Option<String> {
+pub fn process_path(hwnd: HWND) -> Option<String> {
     unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
@@ -208,11 +236,12 @@ pub fn owns_foreground() -> bool {
     unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) == launcher() }
 }
 
-pub fn show(show_on: ShowOn) {
+pub fn show(show_on: ShowOn, fade_in: impl FnOnce(RECT) -> bool) {
     let hwnd = launcher();
     if hwnd.is_invalid() {
         return;
     }
+    let mut alpha = 255;
     if !is_shown() {
         let previous = unsafe { GetAncestor(GetForegroundWindow(), GA_ROOT) };
         if is_shell_flyout(previous) {
@@ -221,9 +250,12 @@ pub fn show(show_on: ShowOn) {
             PREVIOUS.store(previous.0 as isize, Ordering::SeqCst);
         }
         place(hwnd, previous, show_on);
+        if window_rect().is_some_and(fade_in) {
+            alpha = 0;
+        }
     }
     SHOWN.store(true, Ordering::SeqCst);
-    set_hidden_styles(hwnd, false);
+    set_hidden_styles(hwnd, false, alpha);
     force_foreground(hwnd);
 }
 
@@ -233,7 +265,7 @@ pub fn hide(restore_focus: bool) -> bool {
         return false;
     }
     let owned = owns_foreground();
-    set_hidden_styles(hwnd, true);
+    set_hidden_styles(hwnd, true, 0);
     if restore_focus && owned {
         let previous = previous_window();
         unsafe {

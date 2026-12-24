@@ -20,6 +20,16 @@ pub enum ShowOn {
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 #[serde(rename_all = "kebab-case")]
+pub enum NotchMode {
+    #[default]
+    Off,
+    Pill,
+    Attached,
+    Hover,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[serde(rename_all = "kebab-case")]
 pub enum EscapeKeyBehavior {
     #[default]
     PopBackOrClose,
@@ -68,6 +78,10 @@ pub struct Settings {
     pub show_widgets: bool,
     pub widgets: Vec<Widget>,
     pub weather_city: String,
+    pub notch: NotchMode,
+    pub notch_follows_theme: bool,
+    pub notch_widgets: Vec<crate::notch::home::Choice>,
+    pub lyrics: Vec<crate::lyrics::Choice>,
 }
 
 pub const DEFAULT_HOTKEYS: [(&str, &str); 2] = [("screenshots/region", "PrintScreen"), ("screenshots/window", "Alt+PrintScreen")];
@@ -97,6 +111,10 @@ impl Default for Settings {
             show_widgets: true,
             widgets: Widget::ALL.to_vec(),
             weather_city: String::new(),
+            notch: NotchMode::default(),
+            notch_follows_theme: false,
+            notch_widgets: crate::notch::home::default_choices(),
+            lyrics: crate::lyrics::default_choices(),
         }
     }
 }
@@ -131,6 +149,16 @@ pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> std::io::Resul
     fs::rename(tmp, path)
 }
 
+pub fn complete<T, K: PartialEq>(choices: &mut Vec<T>, defaults: Vec<T>, key: fn(&T) -> K) {
+    let mut seen = Vec::new();
+    choices.retain(|c| {
+        let new = !seen.contains(&key(c));
+        seen.push(key(c));
+        new
+    });
+    choices.extend(defaults.into_iter().filter(|c| !seen.contains(&key(c))));
+}
+
 pub struct Store {
     dir: PathBuf,
     settings: Mutex<Settings>,
@@ -144,6 +172,8 @@ impl Store {
         let settings_path = dir.join("settings.json");
         let mut settings: Settings = read_json(&settings_path);
         add_default_hotkeys(&mut settings);
+        complete(&mut settings.lyrics, crate::lyrics::default_choices(), |c| c.source);
+        complete(&mut settings.notch_widgets, crate::notch::home::default_choices(), |c| c.tile);
         if !settings_path.exists() {
             let _ = write_json(&settings_path, &settings);
         }

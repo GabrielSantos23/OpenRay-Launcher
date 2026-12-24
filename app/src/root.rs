@@ -142,6 +142,7 @@ pub struct Launcher {
     argument_for: String,
     weather_week: bool,
     loading_since: Option<f64>,
+    notch: crate::notch::Notch,
 }
 
 fn loader_frame(elapsed: f64) -> Option<(f32, f32)> {
@@ -208,6 +209,15 @@ pub fn metadata(ui: &mut Ui, rect: Rect, rows: &[(String, String)]) -> Rect {
 
 pub(crate) fn paint_text(ui: &Ui, anchor: Pos2, align: Align2, text: &str, font: FontId, color: Color32, max_width: f32) -> Rect {
     let galley = text_galley(ui, text, font, color, max_width);
+    let rect = align.anchor_size(anchor, galley.size());
+    ui.painter().galley(rect.min, galley, color);
+    rect
+}
+
+pub(crate) fn paint_literal(ui: &Ui, anchor: Pos2, align: Align2, text: &str, font: FontId, color: Color32, max_width: f32) -> Rect {
+    let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_width.max(0.0));
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
     let rect = align.anchor_size(anchor, galley.size());
     ui.painter().galley(rect.min, galley, color);
     rect
@@ -686,6 +696,7 @@ impl Launcher {
             cursor_to_end: false,
             dropdown: None,
             argument_for: String::new(),
+            notch: Default::default(),
         };
         launcher.reload();
         launcher
@@ -927,7 +938,7 @@ impl Launcher {
         if !launcher::is_shown() && ctx.input(|i| i.time) - self.hidden_at > POP_TO_ROOT_AFTER {
             self.pop_to_root();
         }
-        launcher::show(self.settings.show_on);
+        launcher::show(self.settings.show_on, |target| self.notch.begin_launcher(target, self.settings.notch));
         ctx.request_repaint();
     }
 
@@ -1250,6 +1261,7 @@ impl Launcher {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
             }
         }
+        self.notch.show(ctx, &self.settings);
         self.show_hud(ctx, now);
         self.show_notes(ctx);
         self.show_settings(ctx);
@@ -1284,6 +1296,9 @@ impl Launcher {
             .with_active(false)
             .with_mouse_passthrough(true);
         ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("hud"), builder, |ui, _| {
+            if let Some(hwnd) = crate::focus_ui::own_window("Openray HUD") {
+                launcher::prepare_transparent(hwnd);
+            }
             let rect = ui.max_rect();
             let painter = ui.painter();
             painter.rect(rect, 8.0, theme::BG(), Stroke::new(1.0, theme::CONTROL_HOVER()), egui::StrokeKind::Inside);

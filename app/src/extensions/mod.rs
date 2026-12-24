@@ -1,5 +1,5 @@
 pub mod calculator;
-mod calendar;
+pub(crate) mod calendar;
 pub mod clipboard_history;
 mod contacts;
 mod dictionary;

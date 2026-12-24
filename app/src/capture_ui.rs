@@ -115,7 +115,7 @@ pub fn start(ctx: &egui::Context, mode: &'static str) {
     let (app, previous, shown, ctx) = (app_of(target), target.0 as isize, launcher::is_shown(), ctx.clone());
     std::thread::spawn(move || {
         if shown {
-            std::thread::sleep(HIDE_DELAY);
+            std::thread::sleep(crate::notch::settle_time().max(HIDE_DELAY));
         }
         let screen = capture::virtual_screen();
         let frame = match capture::grab(screen) {
@@ -152,7 +152,7 @@ pub fn direct(ctx: &egui::Context, kind: &'static str) {
     let (app, hwnd, shown, ctx) = (app_of(target), target.0 as isize, launcher::is_shown(), ctx.clone());
     std::thread::spawn(move || {
         if shown {
-            std::thread::sleep(HIDE_DELAY);
+            std::thread::sleep(crate::notch::settle_time().max(HIDE_DELAY));
         }
         if let Err(e) = capture_direct(&ctx, kind, HWND(hwnd as _), &app) {
             failure(&ctx, e);

@@ -27,6 +27,7 @@ The reference is \*\*Raycast for Windows 2.8.2.0\*\*, which is installed on the 
 &nbsp; - Features that depend on Raycast servers or accounts.
 
 \- \*\*Raycast Store and compatibility with original Raycast extensions are out of scope.\*\* A previous attempt broke on AI and macOS-only APIs. Built-in features ship as internal extensions on the project's own extension API.
+\- \*\*Openray addition: the notch.\*\* A surface at the top of the main screen (`app/src/notch.rs`) with three modes: floating pill, attached to the top, and shown on hover. Raycast has no equivalent, so parity rules do not apply; the first idea and compact sizes come from V-Notch (Apache-2.0), and since 2026-12-23 the layout follows the NotchNook promo video, by owner request; no code or assets copied. The notch also shows local Claude Code and Codex sessions, usage and permission requests, by owner request; this is not Raycast AI and calls no model. Messages, AirDrop and file conversion are out.
 
 
 

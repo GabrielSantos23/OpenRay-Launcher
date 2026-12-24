@@ -2,9 +2,11 @@ use crate::extension::{Icon, Tone};
 use crate::extensions::calculator::{history::days_from_civil, places, time};
 use crate::flowkey_core::media;
 use crate::i18n::tr;
-use crate::root::paint_text;
+use crate::notch::agents::{agent_named, level_color, tightest};
+use crate::notch::draw;
+use crate::root::paint_literal;
 use crate::{icons, icu, theme};
-use egui::{pos2, vec2, Align2, Key, Rect, Sense, Stroke, Ui};
+use egui::{pos2, vec2, Align2, Color32, Key, Pos2, Rect, Sense, Stroke, Ui};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{Read, Seek, SeekFrom};
@@ -12,10 +14,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-pub const HEIGHT: f32 = 64.0;
+pub const HEIGHT: f32 = 84.0;
+pub const RADIUS: f32 = 16.0;
+const PAD: f32 = 10.0;
 pub const GAP: f32 = 8.0;
 const NARROW: f32 = 220.0;
+const ROOMY: f32 = 300.0;
+const ROW: f32 = 34.0;
+const FULL_WEATHER: f32 = 110.0;
 const TICK: Duration = Duration::from_secs(1);
+const ART_SETTLE: Duration = Duration::from_secs(5);
 const USAGE_TTL: Duration = Duration::from_secs(30);
 const CODEX_FILES: usize = 5;
 const CODEX_TAIL: u64 = 512 * 1024;
@@ -52,41 +60,49 @@ impl Widget {
 }
 
 #[derive(Clone, Default, PartialEq)]
-struct Music {
-    title: String,
-    artist: String,
-    playing: bool,
+pub struct Music {
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    pub shuffle: Option<bool>,
+    pub can_seek: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Limit {
-    label: String,
-    percent: f64,
+pub struct Limit {
+    pub label: String,
+    pub percent: f64,
+    pub resets: Option<u64>,
+    pub minutes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Usage {
-    agent: &'static str,
-    limits: Vec<Limit>,
-    updated_ms: u64,
+pub struct Usage {
+    pub agent: &'static str,
+    pub limits: Vec<Limit>,
+    pub updated_ms: u64,
 }
 
 #[derive(Clone)]
-struct Weather {
-    temperature: String,
-    icon: &'static str,
-    condition: &'static str,
-    range: String,
-    city: String,
+pub struct Weather {
+    pub temperature: String,
+    pub icon: &'static str,
+    pub condition: &'static str,
+    pub range: (String, String),
+    pub city: String,
+    pub hours: Vec<(u64, &'static str, String)>,
 }
 
 #[derive(Default)]
 struct State {
     music: Music,
+    timeline: Option<(u32, u32, Instant)>,
     art: Option<egui::TextureHandle>,
     art_bytes: Vec<u8>,
+    tint: Option<egui::Color32>,
     music_at: Option<Instant>,
     music_busy: bool,
+    track_at: Option<Instant>,
     usage: Option<Vec<Usage>>,
     usage_at: Option<Instant>,
     usage_busy: bool,
@@ -116,18 +132,34 @@ fn refresh_music(ctx: &egui::Context) {
     let ctx = ctx.clone();
     std::thread::spawn(move || {
         let current = media::current().unwrap_or(Value::Null);
+        let read = Instant::now();
         let text = |key: &str| current[key].as_str().unwrap_or_default().to_owned();
-        let music = Music { title: text("title"), artist: text("artist"), playing: current["playing"] == true };
-        let bytes = if music.title.is_empty() { Vec::new() } else { media::thumbnail().unwrap_or_default() };
-        let stale = state().art_bytes != bytes;
-        let art = stale.then(|| crate::emoji_render::decode_fit(&bytes, 256).ok().map(|image| ctx.load_texture("widget-art", image, egui::TextureOptions::LINEAR)));
+        let music = Music { title: text("title"), artist: text("artist"), playing: current["playing"] == true, shuffle: media::shuffle(), can_seek: media::can_seek() };
+        let (settled, known) = {
+            let mut s = state();
+            if s.music.title != music.title || s.music.artist != music.artist {
+                s.track_at = Some(Instant::now());
+            }
+            (due(s.track_at, ART_SETTLE), s.art_bytes.clone())
+        };
+        let bytes = if music.title.is_empty() {
+            Vec::new()
+        } else if settled {
+            known.clone()
+        } else {
+            media::thumbnail().unwrap_or_default()
+        };
+        let stale = known != bytes;
+        let art = stale.then(|| crate::emoji_render::decode_fit(&bytes, 256).ok().map(|image| (tint(&image.pixels), ctx.load_texture("widget-art", image, egui::TextureOptions::LINEAR))));
         let mut s = state();
         let changed = stale || s.music != music;
         if let Some(art) = art {
-            s.art = art;
+            s.tint = art.as_ref().and_then(|a| a.0);
+            s.art = art.map(|a| a.1);
             s.art_bytes = bytes;
         }
         s.music = music;
+        s.timeline = current["positionMs"].as_u64().zip(current["durationMs"].as_u64()).map(|(at, total)| (at as u32, total as u32, read));
         s.music_busy = false;
         s.music_at = Some(Instant::now());
         drop(s);
@@ -137,15 +169,83 @@ fn refresh_music(ctx: &egui::Context) {
     });
 }
 
-fn toggle_music() {
+pub fn music(ctx: &egui::Context) -> (Music, Option<egui::TextureHandle>) {
+    refresh_music(ctx);
+    let s = state();
+    (s.music.clone(), s.art.clone())
+}
+
+fn tint(pixels: &[egui::Color32]) -> Option<egui::Color32> {
+    let mut sum = [0.0f32; 4];
+    for pixel in pixels.iter().step_by(7) {
+        let rgb = [pixel.r(), pixel.g(), pixel.b()].map(f32::from);
+        let weight = rgb.iter().copied().fold(0.0, f32::max) - rgb.iter().copied().fold(255.0, f32::min);
+        (0..3).for_each(|i| sum[i] += rgb[i] * weight);
+        sum[3] += weight;
+    }
+    let mean = [0, 1, 2].map(|i| sum[i] / sum[3].max(1.0));
+    let top = mean.iter().copied().fold(0.0, f32::max);
+    (sum[3] > pixels.len() as f32 && top > 1.0).then(|| {
+        let [r, g, b] = mean.map(|c| (c * 220.0 / top) as u8);
+        egui::Color32::from_rgb(r, g, b)
+    })
+}
+
+pub fn cover_tint() -> egui::Color32 {
+    state().tint.unwrap_or_else(theme::FG)
+}
+
+pub fn seek(ms: u32) {
+    if let Some(timeline) = state().timeline.as_mut() {
+        *timeline = (ms.min(timeline.1), timeline.1, Instant::now());
+    }
+    std::thread::spawn(move || {
+        if !media::seek(ms) {
+            eprintln!("openray: the player refused to seek");
+        }
+    });
+}
+
+pub fn usage(ctx: &egui::Context) -> Option<Vec<Usage>> {
+    refresh_usage(ctx);
+    state().usage.clone()
+}
+
+pub fn reload_usage() {
+    state().usage_at = None;
+}
+
+pub fn weather(ctx: &egui::Context, city: &str) -> Option<Result<Weather, String>> {
+    refresh_weather(ctx, city);
+    state().weather.clone()
+}
+
+fn reached((position, duration, at): (u32, u32, Instant), playing: bool) -> (u32, u32) {
+    let moved = if playing { at.elapsed().as_millis() as u32 } else { 0 };
+    (position.saturating_add(moved).min(duration), duration)
+}
+
+pub fn timeline() -> Option<(u32, u32)> {
+    let s = state();
+    s.timeline.map(|t| reached(t, s.music.playing))
+}
+
+pub fn control_music(command: &'static str) {
     {
         let mut s = state();
-        s.music.playing = !s.music.playing;
+        if let Some((position, duration)) = s.timeline.map(|t| reached(t, s.music.playing)) {
+            s.timeline = Some((position, duration, Instant::now()));
+        }
+        match command {
+            "playPause" => s.music.playing = !s.music.playing,
+            "shuffle" => s.music.shuffle = s.music.shuffle.map(|on| !on),
+            _ => s.music.playing = true,
+        }
         s.music_at = Some(Instant::now());
     }
-    std::thread::spawn(|| {
-        if let Err(e) = media::control("playPause") {
-            eprintln!("openray: play/pause failed: {}", e.message);
+    std::thread::spawn(move || {
+        if let Err(e) = media::control(command) {
+            eprintln!("openray: {command} failed: {}", e.message);
         }
     });
 }
@@ -188,33 +288,38 @@ fn refresh_weather(ctx: &egui::Context, city: &str) {
         Some(Err(e)) => Err(e),
         Some(Ok(geo)) => match places::forecast(ctx, &geo) {
             None => return,
-            Some(forecast) => forecast.and_then(|f| weather(&f, geo.name).ok_or_else(|| "bad forecast".into())),
+            Some(forecast) => forecast.and_then(|f| read_weather(&f, geo.name).ok_or_else(|| "bad forecast".into())),
         },
     };
     state().weather = Some(result);
 }
 
-fn weather(forecast: &Value, city: String) -> Option<Weather> {
+fn read_weather(forecast: &Value, city: String) -> Option<Weather> {
     let reading = places::reading_at(forecast, 0, 0.0)?;
-    let (condition, icon) = places::condition(reading.code, reading.day);
-    let daily = |key: &str| forecast["daily"][key][0].as_f64().map(f64::round);
-    Some(Weather { temperature: format!("{}°", reading.temperature.round()), icon, condition, range: format!("{}° / {}°", daily("temperature_2m_max")?, daily("temperature_2m_min")?), city })
+    let (condition, icon) = (places::condition(reading.code, reading.day).0, weather_glyph(reading.code, reading.day));
+    let daily = |key: &str| forecast["daily"][key][0].as_f64().map(|t| format!("{}°", t.round()));
+    let now = crate::store::now_ms();
+    let hour = |i: i64| {
+        let reading = places::reading_at(forecast, i, now as f64 / 1000.0)?;
+        Some((now + i as u64 * 3_600_000, weather_glyph(reading.code, reading.day), format!("{}°", reading.temperature.round())))
+    };
+    Some(Weather { hours: (1..=5).filter_map(hour).collect(), temperature: format!("{}°", reading.temperature.round()), icon, condition, range: (daily("temperature_2m_max")?, daily("temperature_2m_min")?), city })
 }
 
-fn iso_ms(text: &str) -> Option<u64> {
+pub(crate) fn iso_ms(text: &str) -> Option<u64> {
     let part = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
     let days = days_from_civil(part(0..4)?, part(5..7)?, part(8..10)?);
     u64::try_from((days * 86_400 + part(11..13)? * 3600 + part(14..16)? * 60 + part(17..19)?) * 1000).ok()
 }
 
 fn claude_usage(cache: &Value, now_ms: u64) -> Usage {
-    let limit = |key: &str, label: &str| {
+    let limit = |key: &str, label: &str, minutes: u64| {
         let window = &cache["utilization"][key];
         let percent = window["utilization"].as_f64()?;
-        let expired = window["resets_at"].as_str().and_then(iso_ms).is_some_and(|at| at <= now_ms);
-        (!expired).then(|| Limit { label: label.into(), percent })
+        let resets = window["resets_at"].as_str().and_then(iso_ms);
+        (!resets.is_some_and(|at| at <= now_ms)).then(|| Limit { label: label.into(), percent, resets, minutes })
     };
-    Usage { agent: "Claude", limits: [limit("five_hour", "5h"), limit("seven_day", "7d")].into_iter().flatten().collect(), updated_ms: cache["fetchedAtMs"].as_u64().unwrap_or(0) }
+    Usage { agent: "Claude", limits: [limit("five_hour", "5h", 300), limit("seven_day", "7d", 10_080)].into_iter().flatten().collect(), updated_ms: cache["fetchedAtMs"].as_u64().unwrap_or(0) }
 }
 
 fn read_claude(home: &Path, now_ms: u64) -> Option<Usage> {
@@ -236,14 +341,14 @@ fn codex_usage(log: &str, now_ms: u64) -> Option<Usage> {
             .filter_map(|w| {
                 let minutes = w["window_minutes"].as_u64()?;
                 let label = if minutes >= 1440 { format!("{}d", minutes / 1440) } else { format!("{}h", minutes.div_ceil(60)) };
-                Some(Limit { label, percent: w["used_percent"].as_f64()? })
+                Some(Limit { label, percent: w["used_percent"].as_f64()?, resets: w["resets_at"].as_u64().map(|at| at * 1000), minutes })
             })
             .collect();
         Some(Usage { agent: "Codex", limits, updated_ms: entry["timestamp"].as_str().and_then(iso_ms).unwrap_or(0) })
     })
 }
 
-fn session_logs(dir: &Path, found: &mut Vec<(std::time::SystemTime, PathBuf)>) {
+pub(crate) fn session_logs(dir: &Path, found: &mut Vec<(std::time::SystemTime, PathBuf)>) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(meta) = entry.metadata() else { continue };
         if meta.is_dir() {
@@ -320,11 +425,11 @@ pub fn bar(ui: &mut Ui, rect: Rect, order: &mut Vec<Widget>, city: &str, editing
         }
         tile(ui, slot, widget, city, Some(id));
         if response.has_focus() {
-            ui.painter().rect_stroke(slot, 6.0, Stroke::new(1.0, theme::ACCENT()), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(slot, RADIUS, Stroke::new(1.0, theme::ACCENT()), egui::StrokeKind::Inside);
         }
     }
     if let Some((widget, slot)) = held {
-        ui.painter().rect_filled(slot, 6.0, theme::PANEL());
+        ui.painter().rect_filled(slot, RADIUS, theme::PANEL());
         tile(ui, slot, widget, city, None);
     }
     if let Some((from, to)) = moved.filter(|(from, to)| from != to) {
@@ -334,109 +439,97 @@ pub fn bar(ui: &mut Ui, rect: Rect, order: &mut Vec<Widget>, city: &str, editing
     save
 }
 
-fn two_lines(ui: &Ui, left: f32, center_y: f32, width: f32, top: &str, bottom: &str) {
-    paint_text(ui, pos2(left, center_y - 8.0), Align2::LEFT_CENTER, top, theme::font(12.0), theme::FG_60(), width);
-    paint_text(ui, pos2(left, center_y + 8.0), Align2::LEFT_CENTER, bottom, theme::weighted(12.0, theme::MEDIUM), theme::FG(), width);
-}
-
 pub fn tile(ui: &mut Ui, rect: Rect, widget: Widget, city: &str, controls: Option<egui::Id>) {
     let ctx = ui.ctx().clone();
     ctx.request_repaint_after(TICK);
-    ui.painter().rect_filled(rect, 6.0, theme::fg(5));
+    if widget != Widget::Weather {
+        ui.painter().rect(rect, RADIUS, theme::fg(5), Stroke::new(1.0, theme::fg(9)), egui::StrokeKind::Inside);
+    }
     match widget {
-        Widget::Music => {
-            refresh_music(&ctx);
-            music_tile(ui, rect, controls);
-        }
+        Widget::Music => music_tile(ui, rect, controls.is_some()),
         Widget::Clock => clock_tile(ui, rect),
         Widget::Agents => {
             refresh_usage(&ctx);
             agents_tile(ui, rect, controls);
         }
         Widget::Weather => {
-            refresh_weather(&ctx, city);
-            weather_tile(ui, rect);
+            weather_card(ui, rect, city, RADIUS);
         }
     }
 }
 
-fn music_tile(ui: &mut Ui, rect: Rect, controls: Option<egui::Id>) {
-    let (music, art) = {
-        let s = state();
-        (s.music.clone(), s.art.clone())
-    };
-    let mut right = rect.right() - 10.0;
-    if let Some(art) = &art {
-        let cover = Rect::from_min_size(pos2(right - 44.0, rect.center().y - 22.0), vec2(44.0, 44.0));
-        egui::Image::new(art).uv(icons::cover_uv(art.size_vec2())).corner_radius(4.0).paint_at(ui, cover);
-        right = cover.left() - 8.0;
+fn music_tile(ui: &Ui, rect: Rect, live: bool) {
+    let (music, art) = music(ui.ctx());
+    let wide = rect.width() >= NARROW;
+    let side = if wide { rect.height() - 2.0 * PAD } else { 36.0 };
+    let cover = Rect::from_min_size(rect.min + vec2(PAD, PAD), vec2(side, side));
+    crate::notch::paint_cover(ui, cover, if wide { 14.0 } else { 9.0 }, art.as_ref());
+    let left = cover.right() + if wide { 14.0 } else { 10.0 };
+    let width = rect.right() - PAD - left;
+    let (x, align) = if wide { (left + width / 2.0, Align2::CENTER_CENTER) } else { (left, Align2::LEFT_CENTER) };
+    let y = if music.title.is_empty() { cover.center().y } else { cover.top() + if wide { 14.0 } else { 18.0 } };
+    let (nothing, hint) = (tr("Nothing playing"), tr("Play something"));
+    let (title, artist) = if music.title.is_empty() { (&*nothing, &*hint) } else { (music.title.as_str(), music.artist.as_str()) };
+    let shift = if artist.is_empty() { 0.0 } else { 8.0 };
+    draw::literal(ui, pos2(x, y - shift), align, title, 13.0, true, theme::FG(), width);
+    draw::literal(ui, pos2(x, y + shift), align, artist, 12.0, false, theme::FG_60(), width);
+    if !music.title.is_empty() {
+        let x = if wide { x } else { rect.center().x };
+        crate::notch::music::transports(ui, pos2(x, rect.bottom() - PAD - 10.0), 36.0, 13.0, music.playing, live);
     }
-    let stacked = art.is_some() && rect.width() < NARROW;
-    let (center, radius) = if stacked { (pos2(rect.left() + 18.0, rect.top() + 17.0), 8.0) } else { (pos2(rect.left() + 22.0, rect.center().y), 11.0) };
-    let label = if music.playing { "Pause" } else { "Play" };
-    let hovered = controls.is_some_and(|id| {
-        let response = ui.interact(Rect::from_center_size(center, vec2(24.0, 24.0)), id.with("play"), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tr(label)));
-        if response.clicked() {
-            toggle_music();
-        }
-        if response.has_focus() {
-            ui.painter().circle_stroke(center, radius + 2.0, Stroke::new(1.0, theme::ACCENT()));
-        }
-        response.hovered()
-    });
-    ui.painter().circle_filled(center, radius, theme::FG().gamma_multiply(if hovered { 0.8 } else { 1.0 }));
-    icons::paint_glyph(ui, if music.playing { "pause" } else { "play" }, Rect::from_center_size(center, vec2(radius, radius)), theme::BG());
-    let (artist, title) = match (music.title.is_empty(), music.artist.is_empty()) {
-        (true, _) => ("Nothing playing", "Play something in any app"),
-        (_, true) => ("Now Playing", music.title.as_str()),
-        _ => (music.artist.as_str(), music.title.as_str()),
-    };
-    if stacked {
-        let left = rect.left() + 10.0;
-        paint_text(ui, pos2(left, rect.top() + 35.0), Align2::LEFT_CENTER, artist, theme::font(11.0), theme::FG_60(), right - left);
-        paint_text(ui, pos2(left, rect.top() + 49.0), Align2::LEFT_CENTER, title, theme::weighted(12.0, theme::MEDIUM), theme::FG(), right - left);
-    } else {
-        let left = rect.left() + 43.0;
-        two_lines(ui, left, rect.center().y, right - left, artist, title);
-    }
+}
+
+pub fn time_text() -> String {
+    icu::format_date(crate::store::now_ms() as f64, time::locale(), icu::Style::None, icu::Style::Short, None)
+}
+
+pub fn date_text() -> String {
+    let locale = if crate::i18n::is_portuguese() { "pt-BR" } else { "en-US" };
+    icu::format_skeleton(crate::store::now_ms() as f64, locale, "EEEdMMM", None)
 }
 
 fn clock_tile(ui: &Ui, rect: Rect) {
-    let now = crate::store::now_ms() as f64;
-    let locale = if crate::i18n::is_portuguese() { "pt-BR" } else { "en-US" };
-    big_line(ui, rect, &icu::format_date(now, time::locale(), icu::Style::None, icu::Style::Short, None));
-    paint_text(ui, pos2(rect.left() + 10.0, rect.top() + 48.0), Align2::LEFT_CENTER, &icu::format_skeleton(now, locale, "EEEdMMM", None), theme::font(12.0), theme::FG_60(), rect.width() - 20.0);
+    let inner = rect.shrink(PAD);
+    draw::literal(ui, inner.min + vec2(0.0, 8.0), Align2::LEFT_CENTER, &date_text(), 12.0, true, draw::ORANGE(), inner.width());
+    let size = if rect.width() >= NARROW { 36.0 } else { 28.0 };
+    paint_literal(ui, inner.left_bottom() - vec2(0.0, size * 0.5), Align2::LEFT_CENTER, &time_text(), theme::font(size), theme::FG(), inner.width());
 }
 
-fn big_line(ui: &Ui, rect: Rect, text: &str) {
-    paint_text(ui, pos2(rect.left() + 10.0, rect.top() + 23.0), Align2::LEFT_CENTER, text, theme::weighted(22.0, theme::MEDIUM), theme::FG(), rect.width() - 40.0);
-}
-
-fn agents_tile(ui: &mut Ui, rect: Rect, controls: Option<egui::Id>) {
+fn agents_tile(ui: &Ui, rect: Rect, controls: Option<egui::Id>) {
     let usage = state().usage.clone();
+    let inner = rect.shrink(PAD);
     let Some(usage) = usage else {
-        for y in [-10.0, 10.0] {
-            ui.painter().rect_filled(Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y + y - 4.0), vec2(rect.width() * 0.6, 8.0)), 2.0, theme::fg(10));
+        for y in [-ROW / 2.0, ROW / 2.0] {
+            ui.painter().circle_filled(pos2(inner.left() + 16.0, inner.center().y + y), 13.0, theme::fg(10));
+            ui.painter().rect_filled(Rect::from_min_size(pos2(inner.left() + 42.0, inner.center().y + y - 4.0), vec2(inner.width() * 0.5, 8.0)), 4.0, theme::fg(10));
         }
         return;
     };
     if usage.is_empty() {
-        return two_lines(ui, rect.left() + 10.0, rect.center().y, rect.width() - 20.0, "No agents found", "Install Claude Code or Codex");
+        return draw::empty(ui, inner, "No agents found", "Install Claude Code or Codex");
     }
-    let top = rect.center().y - 10.0 * (usage.len() as f32 - 1.0);
-    for (i, agent) in usage.iter().enumerate() {
-        let y = top + 20.0 * i as f32;
-        let mut x = rect.right() - 10.0;
-        if agent.limits.is_empty() {
-            x = paint_text(ui, pos2(x, y), Align2::RIGHT_CENTER, "No recent data", theme::font(12.0), theme::FG_60(), rect.width() - 70.0).left() - 8.0;
+    let top = inner.center().y - ROW / 2.0 * (usage.len() as f32 - 1.0);
+    for (i, item) in usage.iter().enumerate() {
+        let center = pos2(inner.left() + 16.0, top + ROW * i as f32);
+        let agent = agent_named(item.agent);
+        let limit = tightest(item);
+        draw::arc(ui, center, 13.0, 0.0, 1.0, 2.5, theme::fg(10));
+        if let Some(limit) = limit {
+            draw::arc(ui, center, 13.0, 0.0, (100.0 - limit.percent).clamp(0.0, 100.0) as f32 / 100.0, 2.5, level_color(limit.percent));
         }
-        for limit in agent.limits.iter().rev() {
-            let color = if limit.percent >= 90.0 { theme::RED() } else { theme::FG() };
-            x = paint_text(ui, pos2(x, y), Align2::RIGHT_CENTER, &format!("{}%", limit.percent.round()), theme::weighted(12.0, theme::MEDIUM), color, 60.0).left() - 4.0;
-            x = paint_text(ui, pos2(x, y), Align2::RIGHT_CENTER, &limit.label, theme::font(12.0), theme::FG_60(), 40.0).left() - 8.0;
+        draw::agent_mark(ui, center, 11.0, agent, draw::color_of(agent));
+        let left = center.x + 26.0;
+        let name = draw::literal(ui, pos2(left, center.y - 8.0), Align2::LEFT_CENTER, item.agent, 13.0, true, theme::FG(), inner.right() - left);
+        if limit.is_none() {
+            draw::label(ui, pos2(left, center.y + 8.0), Align2::LEFT_CENTER, "No recent data", 12.0, false, theme::FG_60(), inner.right() - left);
+            continue;
         }
-        paint_text(ui, pos2(rect.left() + 10.0, y), Align2::LEFT_CENTER, agent.agent, theme::weighted(12.0, theme::MEDIUM), theme::FG(), x - rect.left() - 10.0);
+        draw::label(ui, pos2(name.right() + 6.0, center.y - 8.0), Align2::LEFT_CENTER, "left", 11.0, false, theme::FG_60(), inner.right() - name.right() - 6.0);
+        let mut x = left;
+        for limit in &item.limits {
+            x = draw::literal(ui, pos2(x, center.y + 8.0), Align2::LEFT_CENTER, &limit.label, 12.0, false, theme::FG_60(), 40.0).right() + 4.0;
+            x = draw::literal(ui, pos2(x, center.y + 8.0), Align2::LEFT_CENTER, &format!("{}%", (100.0 - limit.percent).max(0.0).round()), 12.0, true, theme::FG(), 50.0).right() + 8.0;
+        }
     }
     if let Some(id) = controls {
         let now = crate::store::now_ms();
@@ -447,35 +540,79 @@ fn agents_tile(ui: &mut Ui, rect: Rect, controls: Option<egui::Id>) {
     }
 }
 
-fn weather_tile(ui: &Ui, rect: Rect) {
-    let weather = state().weather.clone();
-    let (left, right) = (rect.left() + 10.0, rect.right() - 10.0);
-    let w = match weather {
+pub fn weather_card(ui: &Ui, rect: Rect, city: &str, radius: f32) -> bool {
+    draw::sky(ui, rect, radius);
+    let flat = rect.height() < FULL_WEATHER;
+    let inner = rect.shrink2(if flat { vec2(12.0, 8.0) } else { vec2(14.0, 11.0) });
+    let (white, soft) = (Color32::WHITE, Color32::from_rgb(0xE3, 0xEE, 0xFB));
+    let w = match weather(ui.ctx(), city) {
         Some(Ok(w)) => w,
-        Some(Err(_)) => return two_lines(ui, left, rect.center().y, rect.width() - 20.0, "Weather unavailable", "Set a city in Settings"),
+        Some(Err(_)) => {
+            draw::label(ui, rect.center() - vec2(0.0, 9.0), Align2::CENTER_CENTER, "Weather unavailable", 13.0, true, white, inner.width());
+            draw::label(ui, rect.center() + vec2(0.0, 9.0), Align2::CENTER_CENTER, "Set a city in Settings", 12.0, false, soft, inner.width());
+            return true;
+        }
         None => {
-            for (y, width, height) in [(14.0, 36.0, 18.0), (44.0, 84.0, 8.0)] {
-                ui.painter().rect_filled(Rect::from_min_size(pos2(left, rect.top() + y), vec2(width, height)), 2.0, theme::fg(10));
-            }
-            return;
+            draw::label(ui, rect.center(), Align2::CENTER_CENTER, "Loading weather...", 12.0, false, soft, inner.width());
+            return false;
         }
     };
-    big_line(ui, rect, &w.temperature);
-    let wide = rect.width() >= NARROW;
-    let px = (18.0 * ui.ctx().pixels_per_point()).round() as u32;
-    let icon = Rect::from_center_size(pos2(right - 9.0, rect.top() + if wide { 15.0 } else { 22.0 }), vec2(18.0, 18.0));
-    egui::Image::new(format!("emoji://{px}/{}", w.icon)).paint_at(ui, icon);
-    if wide {
-        paint_text(ui, pos2(right, rect.top() + 33.0), Align2::RIGHT_CENTER, w.condition, theme::weighted(12.0, theme::MEDIUM), theme::FG(), rect.width() - 70.0);
+    let glyph = |name: &str, center: Pos2, size: f32| icons::paint_glyph(ui, name, Rect::from_center_size(center, vec2(size, size)), white);
+    let place = draw::literal(ui, inner.min + vec2(0.0, 7.0), Align2::LEFT_CENTER, &w.city, 12.0, true, white, inner.width() * if flat { 0.42 } else { 0.6 });
+    glyph("navigation", pos2(place.right() + 9.0, place.center().y), 8.0);
+    let (high, low) = &w.range;
+    if flat {
+        let now = paint_literal(ui, pos2(inner.right(), place.center().y + 1.0), Align2::RIGHT_CENTER, &w.temperature, theme::font(22.0), white, 60.0);
+        glyph(w.icon, pos2(now.left() - 13.0, place.center().y), 16.0);
+        let right = now.left() - 28.0;
+        if rect.width() >= NARROW {
+            let condition = tr(w.condition);
+            let text = if rect.width() >= ROOMY { format!("{condition} · {high} / {low}") } else { condition.into_owned() };
+            draw::literal(ui, pos2(right, place.center().y), Align2::RIGHT_CENTER, &text, 11.0, true, soft, right - place.right() - 24.0);
+        }
+    } else {
+        paint_literal(ui, inner.min + vec2(0.0, 13.0), Align2::LEFT_TOP, &w.temperature, theme::font(32.0), white, 100.0);
+        glyph(w.icon, pos2(inner.right() - 9.0, inner.top() + 8.0), 18.0);
+        draw::label(ui, pos2(inner.right(), inner.top() + 27.0), Align2::RIGHT_CENTER, w.condition, 12.0, true, white, inner.width() * 0.6);
+        draw::label(ui, pos2(inner.right(), inner.top() + 42.0), Align2::RIGHT_CENTER, &format!("H: {high} L: {low}"), 11.0, true, soft, 130.0);
     }
-    let range = paint_text(ui, pos2(right, rect.top() + 48.0), Align2::RIGHT_CENTER, &w.range, theme::font(12.0), theme::FG_60(), 90.0);
-    paint_text(ui, pos2(left, rect.top() + 48.0), Align2::LEFT_CENTER, &w.city, theme::weighted(12.0, theme::MEDIUM), theme::FG(), range.left() - left - 8.0);
+    let width = inner.width() / w.hours.len().max(1) as f32;
+    for (i, (at, icon, temperature)) in w.hours.iter().enumerate() {
+        let x = inner.left() + (i as f32 + 0.5) * width;
+        let hour = icu::format_skeleton((*at / 3_600_000 * 3_600_000) as f64, time::locale(), "j", None);
+        draw::literal(ui, pos2(x, inner.bottom() - if flat { 35.0 } else { 38.0 }), Align2::CENTER_CENTER, &hour, 10.0, true, soft, width);
+        glyph(icon, pos2(x, inner.bottom() - if flat { 20.0 } else { 21.0 }), if flat { 14.0 } else { 15.0 });
+        draw::literal(ui, pos2(x, inner.bottom() - 4.0), Align2::CENTER_CENTER, temperature, 11.0, true, white, width);
+    }
+    false
+}
+
+fn weather_glyph(code: i64, day: bool) -> &'static str {
+    match (code, day) {
+        (0, true) => "weather-sun",
+        (0, false) => "weather-moon",
+        (1 | 2, true) => "weather-cloud-sun",
+        (1 | 2, false) => "weather-cloud-moon",
+        (45 | 48, _) => "weather-fog",
+        (51..=67 | 80..=82, _) => "weather-rain",
+        (71..=77 | 85 | 86, _) => "weather-snow",
+        (95..=99, _) => "weather-storm",
+        _ => "weather-cloud",
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn every_weather_has_an_icon() {
+        for code in 0..100 {
+            assert!([true, false].iter().all(|day| icons::has_glyph(weather_glyph(code, *day))), "{code}");
+        }
+        assert_eq!([weather_glyph(0, false), weather_glyph(2, true), weather_glyph(81, true)], ["weather-moon", "weather-cloud-sun", "weather-rain"]);
+    }
 
     #[test]
     fn claude_limits_drop_windows_that_already_reset() {
@@ -500,7 +637,7 @@ mod tests {
         let empty = json!({ "payload": { "rate_limits": { "primary": null, "secondary": null } } }).to_string();
         let log = [line(10.0), line(21.0), empty.clone(), "{\"rate_limits\" cut".into()].join("\n");
         let usage = codex_usage(&log, 1_000_000).unwrap();
-        assert_eq!(usage.limits, [Limit { label: "5h".into(), percent: 21.0 }, Limit { label: "7d".into(), percent: 40.0 }]);
+        assert_eq!(usage.limits, [Limit { label: "5h".into(), percent: 21.0, resets: Some(2_000_000), minutes: 300 }, Limit { label: "7d".into(), percent: 40.0, resets: Some(9_000_000), minutes: 10_080 }]);
         assert_eq!(codex_usage(&log, 2_000_000).unwrap().limits.len(), 1);
         assert_eq!(codex_usage(&empty, 0), None);
     }

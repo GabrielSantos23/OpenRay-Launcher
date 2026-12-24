@@ -8,6 +8,13 @@ pub fn is_light() -> bool {
     LIGHT.load(Ordering::Relaxed)
 }
 
+pub fn dark<T>(paint: impl FnOnce() -> T) -> T {
+    let light = LIGHT.swap(false, Ordering::Relaxed);
+    let result = paint();
+    LIGHT.store(light, Ordering::Relaxed);
+    result
+}
+
 fn pick(dark: Color32, light: Color32) -> Color32 {
     if is_light() { light } else { dark }
 }

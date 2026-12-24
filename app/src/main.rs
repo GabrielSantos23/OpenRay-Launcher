@@ -52,6 +52,10 @@ mod i18n;
 mod icu;
 mod launcher;
 mod root;
+mod agent_hook;
+mod agents;
+mod lyrics;
+mod notch;
 mod notes;
 mod search;
 #[allow(dead_code, unused_imports)]
@@ -143,6 +147,7 @@ fn wgpu_options() -> eframe::WgpuConfiguration {
     use eframe::wgpu;
     let mut setup = WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    setup.instance_descriptor.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
     let base = setup.device_descriptor.clone();
     setup.device_descriptor = std::sync::Arc::new(move |adapter| wgpu::DeviceDescriptor { memory_hints: wgpu::MemoryHints::MemoryUsage, ..base(adapter) });
     eframe::WgpuConfiguration { wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() }
@@ -180,6 +185,10 @@ fn main() -> eframe::Result {
         hotkey::run_helper();
         return Ok(());
     }
+    if std::env::args().any(|a| a == agent_hook::ARG) {
+        agent_hook::run();
+        return Ok(());
+    }
     let updated = std::env::args().any(|a| a == "--updated");
     let mut _instance = unsafe { CreateMutexW(None, true, w!("Local\\dev.openray.app.instance")) };
     // After an update the previous process is still exiting, so wait for it to release the instance.
@@ -206,6 +215,7 @@ fn main() -> eframe::Result {
             .with_position([-32000.0, -32000.0])
             .with_decorations(false)
             .with_resizable(false)
+            .with_transparent(true)
             .with_taskbar(false),
         wgpu_options: wgpu_options(),
         ..Default::default()
