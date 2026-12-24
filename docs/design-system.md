@@ -196,7 +196,7 @@ Not a Raycast surface. Pill size and gap, attached size, and hover delays come f
 | Attached | 230×34, 12 px bottom corners (V-Notch: 8), 6 px curves outward at the top edge (12 px when open) |
 | Pages | 28 px corners. Home 744×154 (narrower with one or two widgets in the view), Music 372×176 (728 with lyrics, 340 tall enlarged), Calendar 580×272, File Tray 580×172, AI Agents 744×396 |
 | Tabs | 32 px pill 8 px below the page, 36 px per tab |
-| Notices | track 70×26 px larger than compact, 3 s; timer end 300×64, 8 s; permission request 480 px wide, command up to 108 px tall and then scrolls, buttons ignored for 500 ms |
+| Notices | track on one line beside the cover, as wide as its name, from the compact width up to 700 px, 3 s; timer end 300×64, 8 s; permission request 480 px wide, command up to 108 px tall and then scrolls, buttons ignored for 500 ms |
 | Colors | orange `#FF9F0A` (timer, to-dos), blue `#0A84FF` (today, tray, output), green `#4ADE80` (activity, limits), Claude `#E8854F`, Codex `#5B8DEF`, weather `#2B5797` to `#4776B4` from top to bottom, white icons |
 | Fill | `#000000`, shadow 4 px down, 20 px blur, black at 43 % |
 | Timing | hover 150 ms in, 400 ms out; opens on click; opens in 400 ms, closes in 280 ms, exponential ease out; instant when Windows animations are off |

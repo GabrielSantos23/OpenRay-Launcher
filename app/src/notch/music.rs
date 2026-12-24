@@ -308,7 +308,14 @@ fn change(id: String, volume: Option<f32>, muted: Option<bool>) {
 #[derive(Default)]
 pub struct Bars {
     level: [f32; 3],
+    loudest: f32,
     at: Option<Instant>,
+}
+
+fn bar_target(peak: f32, loudest: f32, bar: usize, time: f32) -> f32 {
+    let energy = if loudest > 0.001 { (peak / loudest).clamp(0.35, 1.0) } else { 0.6 };
+    let bar = bar as f32;
+    energy * (0.55 + 0.45 * (time * (9.0 + bar * 2.7) + bar * 1.7).sin())
 }
 
 impl Bars {
@@ -317,11 +324,11 @@ impl Bars {
         if fresh {
             self.at = Some(Instant::now());
             let peak = if playing { crate::system_actions::peak() } else { 0.0 };
-            let time = ui.input(|i| i.time) as f32;
+            let time = (ui.input(|i| i.time) % 3600.0) as f32;
+            self.loudest = peak.max(self.loudest * 0.99);
             for (i, level) in self.level.iter_mut().enumerate() {
-                let sway = 0.65 + 0.35 * (time * (7.0 + i as f32 * 2.3) + i as f32 * 1.7).sin();
-                let target = (peak.sqrt() * sway).clamp(0.0, 1.0);
-                *level += (target - *level) * if target > *level { 0.7 } else { 0.35 };
+                let target = if playing { bar_target(peak, self.loudest, i, time) } else { 0.0 };
+                *level += (target - *level) * if target > *level { 0.7 } else { 0.5 };
             }
         }
         if playing {
@@ -330,8 +337,23 @@ impl Bars {
         for (i, level) in self.level.iter().enumerate() {
             let tint = widgets::cover_tint();
             let tint = if theme::is_light() { tint.lerp_to_gamma(Color32::BLACK, 0.5) } else { tint };
-            let height = 4.0 + 12.0 * level;
+            let height = 4.0 + 14.0 * level;
             ui.painter().rect_filled(Rect::from_center_size(center + vec2((i as f32 - 1.0) * 5.5, 0.0), vec2(3.5, height)), 1.75, tint);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quiet_and_silent_music_still_moves_the_bars() {
+        let reach = |peak: f32, loudest: f32| {
+            let seen: Vec<f32> = (0..40).map(|i| bar_target(peak, loudest, 0, i as f32 * 0.05)).collect();
+            seen.iter().copied().fold(0.0, f32::max) - seen.iter().copied().fold(1.0, f32::min)
+        };
+        assert_eq!(reach(0.02, 0.02), reach(0.9, 0.9));
+        assert!(reach(0.02, 0.02) > 0.8 && reach(0.0, 0.0) > 0.4);
     }
 }

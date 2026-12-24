@@ -54,7 +54,7 @@ pub fn color_of(agent: Agent) -> Color32 {
     }
 }
 
-fn font(size: f32, bold: bool) -> egui::FontId {
+pub fn font(size: f32, bold: bool) -> egui::FontId {
     if bold { theme::weighted(size, theme::SEMIBOLD) } else { theme::weighted(size, theme::MEDIUM) }
 }
 

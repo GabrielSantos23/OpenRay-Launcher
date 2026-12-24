@@ -32,7 +32,8 @@ const PILL: egui::Vec2 = vec2(220.0, 40.0);
 const ATTACHED: egui::Vec2 = vec2(230.0, 34.0);
 const PILL_TOP: f32 = 8.0;
 const HOVER_GROWTH: f32 = 12.0;
-const TRACK: egui::Vec2 = vec2(70.0, 26.0);
+const TRACK_LEFT: f32 = 44.0;
+const TRACK_MAX: f32 = 700.0;
 const DONE: egui::Vec2 = vec2(300.0, 64.0);
 const PROMPT_WIDTH: f32 = 480.0;
 const PROMPT_TEXT: f32 = 108.0;
@@ -262,13 +263,13 @@ fn look(scene: Scene, hidden: bool, mode: NotchMode, center: f32, hovered: bool,
     let base = if attached { ATTACHED } else { PILL };
     let size = match scene {
         Scene::Blank | Scene::Compact => base + vec2(if hovered && !hidden { HOVER_GROWTH } else { 0.0 }, 0.0),
-        Scene::Track => base + TRACK,
+        Scene::Track => vec2(wanted.x.max(base.x), base.y),
         Scene::Done => DONE,
         Scene::Prompt | Scene::Card(_) => wanted,
     };
     let radius = match scene {
         Scene::Prompt | Scene::Card(_) => 28.0,
-        Scene::Track | Scene::Done => 20.0,
+        Scene::Done => 20.0,
         _ if attached => 12.0,
         _ => PILL.y / 2.0,
     };
@@ -591,6 +592,7 @@ impl Notch {
         self.outside_since = (!inside).then(|| self.outside_since.unwrap_or(now));
         let wanted = match self.prompt {
             Some(_) => prompt_size(ctx),
+            None if self.announced.is_some() && self.place != Place::Card => vec2(track_width(ctx, self.track_right()), 0.0),
             None => self.pages.size(),
         };
         if self.place != Place::Launcher {
@@ -713,6 +715,10 @@ impl Notch {
         } else {
             self.pages.lyrics = None;
         }
+    }
+
+    fn track_right(&self) -> f32 {
+        if self.pages.timer.is_some() { 76.0 } else { 44.0 }
     }
 
     fn scene(&self) -> Scene {
@@ -908,10 +914,11 @@ impl Notch {
             Scene::Blank => {}
             Scene::Compact => self.compact(&ui, shown.rect, shown.fill, notice),
             Scene::Track => {
-                self.compact(&ui, shown.rect.with_max_y(shown.rect.bottom() - TRACK.y), shown.fill, notice);
-                let (music, _) = widgets::music(ui.ctx());
-                let line = [music.title, music.artist].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
-                draw::literal(&ui, pos2(shown.rect.center().x, shown.rect.bottom() - TRACK.y / 2.0 - 4.0), Align2::CENTER_CENTER, &line, 12.0, true, theme::FG(), shown.rect.width() - 32.0);
+                self.compact(&ui, shown.rect, shown.fill, notice);
+                if !matches!(notice, Some(Notice::Volume(_))) {
+                    let width = wanted.x.max(shown.rect.width()) - TRACK_LEFT - self.track_right();
+                    draw::literal(&ui, shown.rect.left_center() + vec2(TRACK_LEFT, 0.0), Align2::LEFT_CENTER, &track_line(ui.ctx()), 12.0, true, theme::FG(), width);
+                }
             }
             Scene::Done => {
                 let (title, hint) = if self.done.is_some_and(|d| d.0 == home::Kind::Break) { ("Break is over", "Ready to focus again?") } else { ("Focus complete", "Time for a break") };
@@ -981,9 +988,9 @@ impl Notch {
             draw::literal(ui, right, Align2::RIGHT_CENTER, &draw::clock(timer.shown_ms()), 13.0, true, if timer.running() { draw::ORANGE() } else { theme::FG_60() }, 70.0);
             return;
         }
-        if has_music && music.playing {
+        if has_music && (music.playing || self.announced.is_some()) {
             cover();
-            self.bars.paint(ui, right - vec2(9.0, 0.0), true);
+            self.bars.paint(ui, right - vec2(9.0, 0.0), music.playing);
             return;
         }
         let snapshot = crate::agents::snapshot(ui.ctx());
@@ -1045,6 +1052,16 @@ fn tool_title(tool: &str) -> &str {
         "WebFetch" => "Open web page",
         other => other,
     }
+}
+
+fn track_line(ctx: &egui::Context) -> String {
+    let (music, _) = widgets::music(ctx);
+    [music.title, music.artist].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
+fn track_width(ctx: &egui::Context, right: f32) -> f32 {
+    let text = ctx.fonts_mut(|f| f.layout_no_wrap(track_line(ctx), draw::font(12.0, true), Color32::WHITE)).size().x;
+    (TRACK_LEFT + text.ceil() + 1.0 + right).min(TRACK_MAX)
 }
 
 fn prompt_text(text: &str) -> egui::text::LayoutJob {
@@ -1182,6 +1199,12 @@ mod tests {
         assert_eq!((compact(NotchMode::Attached).rect.top(), compact(NotchMode::Attached).top_radius), (0.0, 0.0));
         assert_eq!((compact(NotchMode::Pill).rect.top(), compact(NotchMode::Pill).top_radius, compact(NotchMode::Pill).ears), (8.0, 20.0, 0.0));
         assert!(look(Scene::Compact, true, NotchMode::Hover, 400.0, true, home::SIZE).rect.bottom() <= -SHADOW);
+    }
+
+    #[test]
+    fn a_long_track_name_widens_the_notch_on_one_line() {
+        let track = |width| look(Scene::Track, false, NotchMode::Attached, 400.0, false, vec2(width, 0.0)).rect.size();
+        assert_eq!((track(120.0), track(480.0)), (ATTACHED, vec2(480.0, ATTACHED.y)));
     }
 
     #[test]
